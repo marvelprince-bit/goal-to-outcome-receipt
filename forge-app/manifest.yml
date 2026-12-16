@@ -1,0 +1,116 @@
+modules:
+  global:fullPage:
+    - key: outcome-receipt-page
+      resource: main
+      routePrefix: outcome-receipt
+      title: Goal to Outcome Receipt
+      resolver:
+        function: resolver
+  jira:globalPage:
+    # Listed under Apps in Jira, so people (and judges) can find the app without a direct link.
+    - key: outcome-receipt-apps-page
+      resource: main
+      title: Goal to Outcome Receipt
+      icon: resource:main;icon.svg
+      resolver:
+        function: resolver
+  jira:issuePanel:
+    # On every issue: the saved receipts that include it, for readers who can see all of their linked work.
+    - key: outcome-receipt-issue-panel
+      resource: main
+      title: Outcome receipts
+      icon: resource:main;icon.svg
+      resolver:
+        function: resolver
+  rovo:agent:
+    - key: outcome-receipt-agent
+      name: Outcome Receipt Agent
+      description: Answers whether shipped Jira work came with the promised outcome, from verified receipts. Never decides a verdict itself and never claims the work caused the result.
+      prompt: resource:agent-prompts;outcome-agent.md
+      conversationStarters:
+        - Which outcome receipts can I see?
+        - Did our most recent outcome contract achieve its outcome?
+        - Was any promise changed after it was made?
+        - Help me write an outcome contract before we start
+      followUpPrompt: Suggest up to three short follow-up questions the receipt can answer, such as the calculation, the promise amendments, the integrity check or another saved receipt. Never suggest a question about what caused the outcome.
+      actions:
+        - list-outcome-receipts
+        - get-outcome-receipt
+        - check-jira-delivery
+  action:
+    - key: list-outcome-receipts
+      name: List outcome receipts
+      function: listReceipts
+      actionVerb: GET
+      description: Lists every outcome contract on this site that has at least one saved receipt, with its latest version and when it was last saved. Use when the user has not named a contract or asks what receipts exist.
+      inputs:
+        includeAll:
+          title: Include all
+          type: boolean
+          required: false
+          description: Ignored. Present because every action needs an input. Always pass true.
+    - key: get-outcome-receipt
+      name: Get outcome receipt
+      function: getReceipt
+      actionVerb: GET
+      description: Returns a saved outcome receipt for one contract, re-verified on read, with separate delivery and outcome verdicts, the calculation, promise amendments and limitations. Use for any question on whether a contract delivered or met its outcome.
+      inputs:
+        contractId:
+          title: Contract id
+          type: string
+          required: true
+          description: The outcome contract id, for example RET-1 or LIVE-SAVE-1.
+        version:
+          title: Version
+          type: integer
+          required: false
+          description: A specific saved version number. Leave out for the latest version.
+    - key: check-jira-delivery
+      name: Check Jira delivery
+      function: checkDelivery
+      actionVerb: GET
+      description: Reads Jira issues live, as the current user, and reports how much of that work is done. Delivery only; it says nothing about outcomes and saves nothing.
+      inputs:
+        issueKeys:
+          title: Issue keys
+          type: string
+          required: true
+          description: One or more Jira issue keys separated by commas, for example GTOR-1, GTOR-2.
+        contractDate:
+          title: Contract date
+          type: string
+          required: false
+          description: Optional date the promise was made, as YYYY-MM-DD. Used to count work added after the promise.
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: listReceipts
+      handler: index.listReceipts
+    - key: getReceipt
+      handler: index.getReceipt
+    - key: checkDelivery
+      handler: index.checkDelivery
+resources:
+  - key: main
+    path: static/frontend/dist
+  - key: agent-prompts
+    path: prompts
+app:
+  # PLACEHOLDER. Run `forge register` inside forge-app/ to replace this with a real app id.
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs24.x
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
+permissions:
+  scopes:
+    # Needed by GET /rest/api/3/issue/{key}. Read only. Used by the app page and by the agent's live delivery check.
+    - read:jira-work
+    # Needed to save receipts and their proof packages in the app's own storage (Forge KVS). Per installation, not readable by other apps.
+    - storage:app
+    # Teamwork Graph (Preview): read the Atlassian goals an epic contributes to. Read only, filtered per user.
+    - read:graph:issue:jira
+    - read:graph:goal:atlassian

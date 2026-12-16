@@ -1,0 +1,16 @@
+{
+  "name": "outcome-receipt-forge-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Forge app (Jira global full page, Custom UI) for Goal to Outcome Receipt. Imports the deterministic engine from ../src/engine.",
+  "scripts": {
+    "build:ui": "npm --prefix static/frontend run build",
+    "lint": "forge lint"
+  },
+  "dependencies": {
+    "@forge/api": "^6.0.0",
+    "@forge/kvs": "^2.1.5",
+    "@forge/resolver": "^1.7.0"
+  }
+}
