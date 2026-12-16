@@ -33,7 +33,7 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=Proof package')
     pg.screenshot(path='s2_receipt.png', full_page=True)
     text = pg.inner_text('main')
-    for needle in ['achieved against the current promise but not achieved against the original', 'Promise drift', 'target.value: 80 to 70', 'After the data was recorded: yes', 'Proof digest', 'Download proof package', 'Attribution not assessed']:
+    for needle in ['achieved against the current promise but not achieved against the original', 'Promise drift', 'Target: 80 to 70', 'the target from 80 to 70', 'After the data was recorded: yes', 'Proof digest', 'Download proof package', 'Attribution not assessed']:
         print(('OK   ' if needle in text else 'MISS ') + needle)
     href = pg.get_by_role('link', name='Download proof package').get_attribute('href')
     import urllib.parse, json
