@@ -1,0 +1,189 @@
+/**
+ * Rovo agent actions. The agent never computes a verdict. Every verdict, headline and limitation it may repeat comes
+ * from here, copied from a stored receipt that is re-verified on every read, or from a live Jira read.
+ *
+ * Inputs are extracted by the language model and may be wrong, so every input is validated and nothing here writes.
+ * Jira reads run as the asking user (asUser), so the agent sees only issues that person may see.
+ */
+
+import { parseISODate } from '../../../src/engine/index.js';
+import { checkAccess } from '../resolvers/access.js';
+
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
+
+const RULES = [
+  'Report the delivery verdict and the outcome verdict separately, using the exact values given.',
+  'Never say or imply that the linked work caused the outcome. Attribution was not assessed.',
+  'If verification failed, say so first and do not rely on the receipt.',
+  'If the promise drifted, give the result against both the original and the current promise.',
+];
+
+const pct = (r) => (typeof r === 'number' ? `${Math.round(r * 100)}%` : null);
+
+function cleanId(v) {
+  if (typeof v !== 'string') return null;
+  const id = v.trim();
+  return ID.test(id) ? id : null;
+}
+
+function summarizeAmendment(a) {
+  return {
+    fromVersion: a.from,
+    toVersion: a.to,
+    approvedAt: a.approvedAt,
+    changes: (a.changes ?? []).map((c) => `${c.path}: ${c.from} to ${c.to}`),
+    approvedAfterWindowOpened: a.afterWindowOpened,
+    approvedAfterWindowClosed: a.afterWindowClosed,
+    approvedAfterDataRecorded: a.afterDataRecorded,
+  };
+}
+
+export function summarizeReceipt(r, integrity, proof, allVerified) {
+  const c = r.commitments ?? null;
+  const o = r.outcome ?? {};
+  const d = r.delivery ?? {};
+  return {
+    contractId: r.subject?.id,
+    contractName: r.subject?.name ?? null,
+    version: r.version,
+    savedAt: r.createdAt ?? null,
+    headline: r.headline,
+    verdict: { delivery: r.verdict?.delivery, outcome: r.verdict?.outcome },
+    verification: {
+      receiptVerified: integrity?.ok === true,
+      proofVerified: proof?.ok === true,
+      everyVersionVerified: allVerified === true,
+      problems: [...(integrity?.problems ?? []), ...(proof?.problems ?? [])],
+      // Saved by an earlier version of the app: checked under the rules it was saved with, with these gaps noted.
+      legacy: integrity?.legacy === true || proof?.legacy === true,
+      notes: [...(integrity?.notes ?? []), ...(proof?.notes ?? [])],
+    },
+    delivery: {
+      status: d.status,
+      done: d.done,
+      counted: d.total,
+      excludedAsCancelled: d.excluded,
+      addedAfterContract: d.addedAfterContract,
+      overdueOpen: d.overdueOpen,
+      completion: pct(d.completionRatio),
+    },
+    outcome: {
+      status: o.status,
+      direction: o.direction,
+      target: o.target,
+      baseline: o.baseline?.value ?? null,
+      observedMean: o.observation?.mean ?? null,
+      observationPoints: o.observation?.points ?? null,
+      progressToTarget: pct(o.progress),
+      preexistingTrendFlagged: o.preexistingTrend?.flagged ?? null,
+      calculation: (o.steps ?? []).map((s) => `${s.label}: ${s.formula} = ${s.result}`),
+    },
+    promise: c
+      ? {
+          kind: c.kind,
+          originalSetBeforeWindow: c.originalPrecommitted,
+          originalVersion: c.originalVersion,
+          currentVersion: c.currentVersion,
+          drift: c.drift ?? null,
+          amendments: (c.amendments ?? []).map(summarizeAmendment),
+        }
+      : null,
+    limitations: r.limitations ?? [],
+    proofDigest: proof?.digest ?? null,
+    fingerprint: r.fingerprint,
+  };
+}
+
+export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, now = () => new Date(), maxListed = 25 }) {
+  return {
+    /** Lists contracts with saved receipts. */
+    async listReceipts() {
+      const r = await store.listSubjects({ type: 'contract' });
+      if (!r.ok) return r;
+      // Only contracts whose linked Jira work this user can see. Hidden ones are not counted or named.
+      const visible = [];
+      for (const s of r.subjects.slice(0, maxListed)) {
+        if (typeof canViewIssues === 'function') {
+          const h = await store.history({ type: 'contract', id: s.id });
+          if (!h.ok || !(await checkAccess(canViewIssues, h.linked)).ok) continue;
+        }
+        visible.push(s);
+      }
+      return {
+        ok: true,
+        count: visible.length,
+        contracts: visible.map((s) => ({ contractId: s.id, latestVersion: s.latestVersion, lastSavedAt: s.updatedAt })),
+        truncated: r.truncated || r.subjects.length > maxListed,
+        note: visible.length === 0 ? 'There are no saved receipts that you can see. Receipts are saved from the Goal to Outcome Receipt app page.' : undefined,
+      };
+    },
+
+    /** One saved receipt (latest unless a version is given), re-verified, with its full history status. */
+    async getReceipt(payload = {}) {
+      const id = cleanId(payload.contractId);
+      if (!id) return fail('CONTRACT_ID_INVALID', 'Give a contract id: letters, digits, dot, underscore or hyphen, for example RET-1.');
+      const h = await store.history({ type: 'contract', id });
+      if (!h.ok) return h;
+      if (h.receipts.length === 0) return fail('NOT_FOUND', `No receipt has been saved for contract ${id}.`);
+      const gate = await checkAccess(canViewIssues, h.linked);
+      if (!gate.ok) return gate;
+      const latest = h.receipts[h.receipts.length - 1].version;
+      let version = latest;
+      if (payload.version !== undefined && payload.version !== null && payload.version !== '') {
+        version = Number(payload.version);
+        if (!Number.isInteger(version) || version < 1 || version > latest) {
+          return fail('NOT_FOUND', `Contract ${id} has versions 1 to ${latest}. Version ${payload.version} does not exist.`);
+        }
+      }
+      const r = h.receipts.find((x) => x.version === version);
+      if (!r) return fail('NOT_FOUND', `Version ${version} of ${id} is missing from storage.`);
+      return {
+        ok: true,
+        rules: RULES,
+        latestVersion: latest,
+        versions: h.receipts.map((x) => ({ version: x.version, outcome: x.verdict?.outcome, delivery: x.verdict?.delivery, savedAt: x.createdAt })),
+        receipt: summarizeReceipt(
+          r,
+          h.integrity.find((x) => x.version === version),
+          h.proofs.find((x) => x.version === version),
+          h.allVerified && h.proofs.every((p) => p.ok),
+        ),
+      };
+    },
+
+    /** Live delivery status for Jira issues, read as the asking user. Never stored. */
+    async checkDelivery(payload = {}) {
+      const keys = String(payload.issueKeys ?? '')
+        .split(/[\s,;]+/)
+        .map((k) => k.trim().toUpperCase())
+        .filter(Boolean);
+      if (keys.length === 0) return fail('NO_ISSUES_PROVIDED', 'Give one or more Jira issue keys, for example GTOR-1, GTOR-2.');
+      const today = now().toISOString().slice(0, 10);
+      const contractDate = typeof payload.contractDate === 'string' && payload.contractDate.trim() ? payload.contractDate.trim() : null;
+      if (contractDate !== null && parseISODate(contractDate) === null) {
+        return fail('INVALID_DATE', `"${contractDate}" is not a date. Give the contract date as YYYY-MM-DD, or leave it out.`);
+      }
+      const r = await getDeliveryEvidence({ keys, contractDate: contractDate ?? today, asOf: today });
+      if (!r.ok) return { ...r, rules: RULES };
+      return {
+        ok: true,
+        rules: RULES,
+        asOf: today,
+        delivery: {
+          status: r.delivery.status,
+          done: r.delivery.done,
+          counted: r.delivery.total,
+          excludedAsCancelled: r.delivery.excluded,
+          overdueOpen: r.delivery.overdueOpen,
+          completion: pct(r.delivery.completionRatio),
+          addedAfterContract: contractDate ? r.delivery.addedAfterContract : null,
+        },
+        issues: r.issues.map((i) => (i.ok ? { key: i.issue.key, summary: i.issue.summary, status: i.issue.statusName, statusCategory: i.issue.statusCategory } : { error: i.error })),
+        note: contractDate ? undefined : 'No contract date was given, so work added after the promise was not assessed.',
+        warnings: r.warnings,
+        scope: 'This is delivery only. It says nothing about whether the outcome was achieved.',
+      };
+    },
+  };
+}
