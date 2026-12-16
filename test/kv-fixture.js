@@ -14,6 +14,11 @@ export function memoryKv({ failGet = false, failSet = false, loseRace = false } 
       kv.writes.push(['set', key]);
       data.set(key, JSON.parse(JSON.stringify(value)));
     },
+    async delete(key) {
+      if (kv.opts.failSet) throw new Error('kv delete failed');
+      kv.writes.push(['delete', key]);
+      data.delete(key);
+    },
     async setIfAbsent(key, value) {
       if (kv.opts.failSet) throw new Error('kv set failed');
       if (kv.opts.loseRace || data.has(key)) return false;
