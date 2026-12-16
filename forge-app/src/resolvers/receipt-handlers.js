@@ -16,9 +16,11 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
   return {
     async saveReceipt(payload = {}) {
       const subject = subjectOf(payload?.subject?.id);
-      // Adding a version to an existing contract needs the same right as reading it: seeing every Jira issue its
-      // saved versions link to. Otherwise someone could rewrite a receipt they are not allowed to see.
-      if (subject?.id) {
+      // Each attempt reads the contract's versions, checks the saver may see all the Jira work they link to, and then
+      // writes chained to exactly the version it checked. If any save lands in between, the store refuses (the chain
+      // would break) and the next attempt checks access again against the new versions. A writer who started before
+      // someone else created the contract therefore cannot slip a version in after it.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
         const existing = await store.history(subject);
         if (!existing.ok && existing.error?.code !== 'SUBJECT_INVALID') return existing;
         if (existing.ok && existing.receipts.length > 0) {
@@ -29,22 +31,48 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
               : gate;
           }
         }
-      }
-      // Another save can land between reading the previous proof and writing; the store then refuses (the chain
-      // would break) and this recomputes against the new latest version. Bounded, so it never spins.
-      for (let attempt = 0; attempt < 3; attempt += 1) {
         const prev = await store.latestProofDigest(subject);
         if (!prev.ok) return prev;
+        // A save landed between the two reads: what was checked is not what the chain would follow. Check again.
+        const checkedVersion = existing.ok ? existing.receipts.length : 0;
+        if (prev.version !== checkedVersion) continue;
         const r = await preview({ ...payload, previousProofDigest: prev.digest });
         if (!r.ok) return r;
         const saved = await store.append(r.receipt, now().toISOString(), r.proof ?? null);
         if (!saved.ok && saved.error?.retryable && attempt < 2) continue;
         if (!saved.ok) return saved;
-        // When nothing new was stored, report the stored version's proof, not the one just computed and discarded.
-        const proofDigest = saved.created ? r.proof?.digests?.proof ?? null : prev.digest;
+        // The digest of the proof actually stored. When nothing new was stored, that is the existing version's proof,
+        // which may come from a save that landed after this one started.
+        const proofDigest = saved.proofDigest ?? (saved.created ? r.proof?.digests?.proof ?? null : null);
         return { ok: true, created: saved.created, receipt: saved.receipt, proofDigest, warnings: [...(r.warnings ?? []), ...(saved.warnings ?? [])] };
       }
       return fail('VERSION_CONFLICT', 'Other saves kept landing first. Try again.');
+    },
+
+    /**
+     * Every saved receipt this person may see, newest first, as one summary each (latest version, re-verified).
+     * Contracts whose linked Jira work the reader cannot see are left out entirely: not counted, not named.
+     */
+    async listSavedReceipts() {
+      const list = await store.listSubjects({ type: 'contract' });
+      if (!list.ok) return list;
+      const receipts = [];
+      for (const s of list.subjects.slice(0, 30)) {
+        const h = await store.history({ type: 'contract', id: s.id });
+        if (!h.ok || h.receipts.length === 0) continue;
+        if (!(await checkAccess(canViewIssues, h.linked)).ok) continue;
+        const latest = h.receipts[h.receipts.length - 1];
+        receipts.push({
+          versions: h.receipts.length,
+          ...summarizeReceipt(
+            latest,
+            h.integrity.find((x) => x.version === latest.version),
+            h.proofs.find((x) => x.version === latest.version),
+            h.allVerified && h.proofs.every((p) => p.ok),
+          ),
+        });
+      }
+      return { ok: true, receipts, truncated: list.truncated || list.subjects.length > 30 };
     },
 
     async getReceiptHistory({ subjectId } = {}) {
