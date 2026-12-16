@@ -549,6 +549,7 @@ function SavedTab({ form }) {
 /** The Atlassian goals an issue contributes to, live from Teamwork Graph. Shown beside receipts, never stored in them. */
 function GoalLine({ issueKey }) {
   const [g, setG] = useState(null);
+  const [why, setWhy] = useState(false);
   useEffect(() => {
     let live = true;
     if (issueKey) {
@@ -562,8 +563,14 @@ function GoalLine({ issueKey }) {
   if (!issueKey || !g) return null;
   if (!g.ok) {
     // Quiet but honest: never shown as "no goal". Atlassian's exact message is one hover away.
-    const why = g.error.transient ? 'Goal not available on this site right now.' : 'Goal could not be read.';
-    return <p className="note goal-line" title={`${g.error.code}: ${g.error.message}`}>{why}</p>;
+    const text = g.error.transient ? 'Goal not available on this site right now.' : 'Goal could not be read.';
+    return (
+      <p className="note goal-line">
+        {text}{' '}
+        <button className="link" onClick={() => setWhy(!why)}>{why ? 'hide details' : 'details'}</button>
+        {why && <span className="goal-why"> {g.error.code}: {g.error.message}</span>}
+      </p>
+    );
   }
   if (g.goals.length === 0) return <p className="note goal-line">{issueKey} is not linked to an Atlassian goal that you can see.</p>;
   return (

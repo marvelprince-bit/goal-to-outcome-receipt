@@ -81,3 +81,4 @@ input.wide { flex: 1; min-width: 320px; }
 .goal-chip { background: #e9f2ff; border-radius: 3px; padding: 2px 8px; }
 .goal-chip button.link { font-weight: 600; }
 .goal-cached { color: #626f86; }
+.goal-why { color: #626f86; word-break: break-word; }
