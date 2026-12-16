@@ -1,0 +1,678 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { call, openUrl, where } from './api.js';
+import { helpFor } from './errors.js';
+
+const TABS = ['Outcome contract', 'Jira evidence', 'CSV outcome', 'Receipt preview', 'Saved receipts'];
+const today = () => new Date().toISOString().slice(0, 10);
+
+const INITIAL_FORM = {
+  id: '',
+  name: '',
+  direction: 'increase',
+  cadence: 'monthly',
+  contractDate: '',
+  baselineStart: '',
+  baselineEnd: '',
+  baselineValue: '',
+  observationStart: '',
+  observationEnd: '',
+  target: '',
+  minPoints: '3',
+  maxMissingRatio: '0.25',
+  asOf: today(),
+  approvedAt: '',
+  dataRecordedAt: '',
+};
+
+const num = (s) => (String(s).trim() === '' ? undefined : Number(s));
+
+function buildContract(f) {
+  const baseline = { start: f.baselineStart, end: f.baselineEnd };
+  const bv = num(f.baselineValue);
+  if (bv !== undefined) baseline.value = bv;
+  const contract = {
+    direction: f.direction,
+    cadence: f.cadence,
+    baseline,
+    observation: { start: f.observationStart, end: f.observationEnd },
+    target: { value: num(f.target) },
+  };
+  const mp = num(f.minPoints);
+  const mm = num(f.maxMissingRatio);
+  if (mp !== undefined) contract.minPoints = mp;
+  if (mm !== undefined) contract.maxMissingRatio = mm;
+  return contract;
+}
+
+/** datetime-local gives "YYYY-MM-DDTHH:mm". The engine takes ISO timestamps; the time is treated as UTC. */
+const toIso = (v) => (v ? `${v}:00Z` : '');
+
+/** Version 1 is the original promise. Each amendment changes only the fields it fills in, on top of the previous version. */
+function buildVersions(form, amendments) {
+  const first = buildContract(form);
+  const versions = [{ approvedAt: toIso(form.approvedAt), contract: first }];
+  let prev = first;
+  for (const a of amendments) {
+    const target = num(a.target);
+    const contract = {
+      ...prev,
+      target: { ...prev.target, ...(target !== undefined ? { value: target } : {}) },
+      observation: {
+        start: a.observationStart || prev.observation.start,
+        end: a.observationEnd || prev.observation.end,
+      },
+    };
+    versions.push({ approvedAt: toIso(a.approvedAt), contract });
+    prev = contract;
+  }
+  return versions;
+}
+
+function receiptPayload(form, amendments, keysText, csvText) {
+  return {
+    subject: { id: form.id, name: form.name },
+    versions: buildVersions(form, amendments),
+    contractDate: form.contractDate,
+    keys: keysText.split(/[\s,]+/).filter(Boolean),
+    csvText,
+    asOf: form.asOf,
+    dataRecordedAt: toIso(form.dataRecordedAt) || null,
+  };
+}
+
+const KIND_LABEL = {
+  prospective_unamended: 'Promise set before the window opened and never changed',
+  prospective_later_amended: 'Promise set before the window opened, amended later',
+  retrospective: 'Promise set after the measurement window had opened',
+};
+const yesNo = (v) => (v === null ? 'unknown (no recording time given)' : v ? 'yes' : 'no');
+
+function ErrorBox({ error }) {
+  if (!error) return null;
+  const h = helpFor(error.code);
+  const problems = error.problems ?? [];
+  return (
+    <div className="box error" role="alert">
+      <strong>{h.title}</strong>
+      <div className="code">{error.code}</div>
+      <p>{error.message}</p>
+      {problems.length > 0 && (
+        <ul>
+          {problems.map((p, i) => (
+            <li key={i}>{typeof p === 'string' ? p : `${p.key ? p.key + ': ' : ''}${p.message}`}</li>
+          ))}
+        </ul>
+      )}
+      {h.next && <p className="next">{h.next}</p>}
+      {error.detail && <p className="detail">{error.detail}</p>}
+    </div>
+  );
+}
+
+function Warnings({ warnings }) {
+  if (!warnings?.length) return null;
+  return (
+    <div className="box warn">
+      <strong>Warnings</strong>
+      <ul>
+        {warnings.map((w, i) => (
+          <li key={i}>{typeof w === 'string' ? w : w?.message}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Field({ label, children, hint }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+      {hint && <small>{hint}</small>}
+    </label>
+  );
+}
+
+function ContractTab({ form, set, amendments, setAmendments }) {
+  const bind = (k) => ({ value: form[k], onChange: (e) => set({ ...form, [k]: e.target.value }) });
+  return (
+    <section>
+      <h2>Outcome contract</h2>
+      <p className="lead">Write down what must change, by how much, and how it will be judged, before looking at the result.</p>
+      <div className="grid">
+        <Field label="Contract id"><input {...bind('id')} placeholder="RET-1" /></Field>
+        <Field label="Name"><input {...bind('name')} placeholder="Improve 90 day retention" /></Field>
+        <Field label="Direction">
+          <select {...bind('direction')}>
+            <option value="increase">Should increase</option>
+            <option value="decrease">Should decrease</option>
+          </select>
+        </Field>
+        <Field label="Reporting cadence">
+          <select {...bind('cadence')}>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+          </select>
+        </Field>
+        <Field label="Target value"><input {...bind('target')} inputMode="decimal" placeholder="80" /></Field>
+        <Field label="Contract date" hint="Work added to Jira after this date is counted as scope added."><input type="date" {...bind('contractDate')} /></Field>
+        <Field label="Baseline start"><input type="date" {...bind('baselineStart')} /></Field>
+        <Field label="Baseline end"><input type="date" {...bind('baselineEnd')} /></Field>
+        <Field label="Baseline value (optional)" hint="Leave blank to use the mean of the CSV inside the baseline window."><input {...bind('baselineValue')} inputMode="decimal" /></Field>
+        <Field label="Observation start"><input type="date" {...bind('observationStart')} /></Field>
+        <Field label="Observation end"><input type="date" {...bind('observationEnd')} /></Field>
+        <Field label="Minimum data points"><input {...bind('minPoints')} inputMode="numeric" /></Field>
+        <Field label="Max missing ratio" hint="0.25 means up to 25% of expected points may be missing."><input {...bind('maxMissingRatio')} inputMode="decimal" /></Field>
+        <Field label="As of"><input type="date" {...bind('asOf')} /></Field>
+        <Field label="Promise approved at (UTC)" hint="When this version of the promise was approved. Taken as given, not proven."><input type="datetime-local" {...bind('approvedAt')} /></Field>
+        <Field label="Outcome data recorded at (UTC, optional)" hint="When the measurement data existed. Needed to tell whether an amendment came after the results."><input type="datetime-local" {...bind('dataRecordedAt')} /></Field>
+      </div>
+      <h3>Amendments</h3>
+      <p className="lead">If the promise was changed after it was made, add each change here. The same evidence is then judged against the original and the current promise, and any difference is shown.</p>
+      {amendments.map((a, i) => {
+        const upd = (k, v) => setAmendments(amendments.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+        return (
+          <div className="amend" key={i}>
+            <strong>Amendment {i + 1} (becomes version {i + 2})</strong>
+            <div className="grid">
+              <Field label="Approved at (UTC)"><input type="datetime-local" value={a.approvedAt} onChange={(e) => upd('approvedAt', e.target.value)} /></Field>
+              <Field label="New target value" hint="Leave blank to keep the previous target."><input value={a.target} inputMode="decimal" onChange={(e) => upd('target', e.target.value)} /></Field>
+              <Field label="New observation start" hint="Blank keeps the previous date."><input type="date" value={a.observationStart} onChange={(e) => upd('observationStart', e.target.value)} /></Field>
+              <Field label="New observation end" hint="Blank keeps the previous date."><input type="date" value={a.observationEnd} onChange={(e) => upd('observationEnd', e.target.value)} /></Field>
+            </div>
+            <button className="link" onClick={() => setAmendments(amendments.filter((_, j) => j !== i))}>Remove this amendment</button>
+          </div>
+        );
+      })}
+      <div className="row"><button onClick={() => setAmendments([...amendments, { approvedAt: '', target: '', observationStart: '', observationEnd: '' }])}>Add an amendment</button></div>
+      <p className="note">The contract form itself is not stored. Saved receipts keep the full contract, every amendment and the proof; see the Saved receipts tab.</p>
+    </section>
+  );
+}
+
+function IssueCard({ issue }) {
+  return (
+    <div className="issue">
+      <div className="issue-head">
+        <strong>{issue.key}</strong>
+        <span className={`pill ${issue.statusCategory}`}>{issue.statusCategory}</span>
+      </div>
+      <div>{issue.summary ?? <em>No summary</em>}</div>
+      <dl>
+        <dt>Type</dt><dd>{issue.issueType ?? 'unknown'}</dd>
+        <dt>Status</dt><dd>{issue.statusName ?? 'unknown'}</dd>
+        <dt>Resolution</dt><dd>{issue.resolution ?? 'none'}</dd>
+      </dl>
+    </div>
+  );
+}
+
+function JiraTab({ keysText, setKeysText, form, evidence, setEvidence }) {
+  const [single, setSingle] = useState('');
+  const [issueResult, setIssueResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const keys = useMemo(() => keysText.split(/[\s,]+/).filter(Boolean), [keysText]);
+
+  async function fetchOne() {
+    setBusy(true);
+    setIssueResult(await call('getIssue', { key: single }));
+    setBusy(false);
+  }
+  async function check() {
+    setBusy(true);
+    setEvidence(await call('getDeliveryEvidence', { keys, contractDate: form.contractDate, asOf: form.asOf }));
+    setBusy(false);
+  }
+  const [epicKey, setEpicKey] = useState('');
+  const [jql, setJql] = useState('');
+  const [found, setFound] = useState(null);
+  async function find(by) {
+    setBusy(true);
+    const r = await call('findIssues', by === 'epic' ? { epicKey } : { jql });
+    setFound(r);
+    if (r.ok && r.keys.length) setKeysText(r.keys.join(', '));
+    setBusy(false);
+  }
+
+  return (
+    <section>
+      <h2>Jira delivery evidence</h2>
+      <p className="lead">Reads real issues as you, so Jira permissions apply. A failed or empty read is never counted as zero work.</p>
+
+      <h3>Look up one issue</h3>
+      <div className="row">
+        <input value={single} onChange={(e) => setSingle(e.target.value)} placeholder="ABC-123" aria-label="Issue key" />
+        <button onClick={fetchOne} disabled={busy || !single.trim()}>Fetch issue</button>
+      </div>
+      {issueResult?.ok && <IssueCard issue={issueResult.issue} />}
+      {issueResult?.ok && <Warnings warnings={issueResult.warnings} />}
+      {issueResult && !issueResult.ok && <ErrorBox error={issueResult.error} />}
+
+      <h3>Find the linked work</h3>
+      <p className="note">Load an epic's child issues, or any JQL. This fills the list below; you can still edit it.</p>
+      <div className="row">
+        <input value={epicKey} onChange={(e) => setEpicKey(e.target.value)} placeholder="Epic key, e.g. RET-10" aria-label="Epic key" />
+        <button onClick={() => find('epic')} disabled={busy || !epicKey.trim()}>Load child issues</button>
+      </div>
+      <div className="row">
+        <input value={jql} onChange={(e) => setJql(e.target.value)} placeholder='JQL, e.g. project = RET AND labels = retention' aria-label="JQL query" className="wide" />
+        <button onClick={() => find('jql')} disabled={busy || !jql.trim()}>Run JQL</button>
+      </div>
+      {found && !found.ok && <ErrorBox error={found.error} />}
+      {found?.ok && <p className="note">Found {found.keys.length} issue{found.keys.length === 1 ? '' : 's'} for <code>{found.query}</code>.</p>}
+      {found?.ok && found.epicKey && <GoalLine issueKey={found.epicKey} />}
+      {found?.ok && <Warnings warnings={found.warnings} />}
+
+      <h3>Linked work for this receipt</h3>
+      <textarea rows={4} value={keysText} onChange={(e) => setKeysText(e.target.value)} placeholder="ABC-1, ABC-2, ABC-3" aria-label="Linked issue keys" />
+      <div className="row">
+        <button onClick={check} disabled={busy}>Check delivery ({keys.length} issues)</button>
+      </div>
+      {evidence && !evidence.ok && <ErrorBox error={evidence.error} />}
+      {evidence?.issues && (
+        <div className="issues">
+          {evidence.issues.map((r, i) =>
+            r.ok ? <IssueCard key={i} issue={r.issue} /> : <ErrorBox key={i} error={r.error} />,
+          )}
+        </div>
+      )}
+      {evidence?.ok && (
+        <div className={`box ${evidence.delivery.status === 'completed' ? 'ok' : 'info'}`}>
+          <strong>Delivery: {evidence.delivery.status.replace(/_/g, ' ')}</strong>
+          <p>{evidence.delivery.steps[0].formula} ({evidence.delivery.steps[0].result})</p>
+          <p>Added after contract date: {evidence.delivery.addedAfterContract}. Open past due: {evidence.delivery.overdueOpen}.</p>
+        </div>
+      )}
+      {evidence?.ok && <Warnings warnings={evidence.warnings} />}
+    </section>
+  );
+}
+
+function CsvTab({ csvText, setCsvText, csvResult, setCsvResult }) {
+  const [busy, setBusy] = useState(false);
+  async function onFile(e) {
+    const file = e.target.files?.[0];
+    if (file) setCsvText(await file.text());
+  }
+  async function validate() {
+    setBusy(true);
+    setCsvResult(await call('validateCsv', { csvText }));
+    setBusy(false);
+  }
+  return (
+    <section>
+      <h2>CSV outcome data</h2>
+      <p className="lead">Two columns, header exactly <code>date,value</code>, dates as YYYY-MM-DD. Percent signs and thousands separators are rejected, not guessed.</p>
+      <input type="file" accept=".csv,text/csv" onChange={onFile} aria-label="Choose CSV file" />
+      <textarea rows={10} value={csvText} onChange={(e) => setCsvText(e.target.value)} placeholder={'date,value\n2026-01-01,70\n2026-02-01,70'} aria-label="CSV text" />
+      <div className="row">
+        <button onClick={validate} disabled={busy || !csvText.trim()}>Validate CSV</button>
+      </div>
+      {csvResult && !csvResult.ok && <ErrorBox error={csvResult.error} />}
+      {csvResult?.ok && (
+        <div className="box ok">
+          <strong>{csvResult.rowCount} rows, {csvResult.first.date} to {csvResult.last.date}</strong>
+          <p className="mono">SHA-256 {csvResult.hash}</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Verdict({ label, value }) {
+  return (
+    <div className="verdict">
+      <small>{label}</small>
+      <strong>{String(value).replace(/_/g, ' ')}</strong>
+    </div>
+  );
+}
+
+function CommitmentsView({ c }) {
+  return (
+    <div className="commit">
+      <h4>The promise</h4>
+      <p>{KIND_LABEL[c.kind] ?? c.kind}.</p>
+      {c.drift.differs ? (
+        <div className="box info">
+          <strong>Promise drift</strong>
+          <p>The same evidence gives different results against the two promises: {String(c.drift.originalStatus).replace(/_/g, ' ')} against the original, {String(c.drift.currentStatus).replace(/_/g, ' ')} against the current one.</p>
+        </div>
+      ) : (
+        <p>The result is the same against the original and the current promise.</p>
+      )}
+      {c.amendments.map((a, i) => (
+        <div className="amend-read" key={i}>
+          <strong>Version {a.from} to {a.to}, approved {a.approvedAt}</strong>
+          <ul>
+            {a.changes.map((x, j) => (
+              <li key={j}>{x.path}: {String(x.from)} to {String(x.to)}</li>
+            ))}
+          </ul>
+          <small>After the window opened: {yesNo(a.afterWindowOpened)}. After it closed: {yesNo(a.afterWindowClosed)}. After the data was recorded: {yesNo(a.afterDataRecorded)}.</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ProofPanel({ proof }) {
+  const text = useMemo(() => JSON.stringify(proof, null, 2), [proof]);
+  const href = useMemo(() => `data:application/json;charset=utf-8,${encodeURIComponent(text)}`, [text]);
+  return (
+    <div className="proof">
+      <h4>Proof package</h4>
+      <p>Everything needed to recompute this receipt offline: the inputs, the result and three checksums. Checksums are not signatures. Anyone can recompute them, so keep the proof digest somewhere the receipt's author cannot edit.</p>
+      <p className="mono">Proof digest {proof.digests.proof}</p>
+      <div className="row">
+        <a className="btn" href={href} download={`receipt-proof-${proof.digests.proof.slice(0, 12)}.json`}>Download proof package</a>
+      </div>
+      <details>
+        <summary>Show the package text (copy it if the download is blocked)</summary>
+        <textarea rows={8} readOnly value={text} aria-label="Proof package JSON" onFocus={(e) => e.target.select()} />
+      </details>
+      <p className="note">To verify: save the text as proof.json, then run <code>node tools/verify-receipt.mjs proof.json --expect-proof-digest {proof.digests.proof}</code></p>
+    </div>
+  );
+}
+
+function ReceiptTab({ form, amendments, keysText, csvText, preview, setPreview }) {
+  const [busy, setBusy] = useState(false);
+  const [gates, setGates] = useState(null);
+  const [saved, setSaved] = useState(null);
+  useEffect(() => {
+    call('getIntegrationGates').then((r) => r.ok && setGates(r.gates));
+  }, []);
+
+  async function build() {
+    setBusy(true);
+    setPreview(
+      await call('previewAmendedReceipt', receiptPayload(form, amendments, keysText, csvText)),
+    );
+    setBusy(false);
+  }
+
+  async function save() {
+    setBusy(true);
+    setSaved(await call('saveReceipt', receiptPayload(form, amendments, keysText, csvText)));
+    setBusy(false);
+  }
+
+  const r = preview?.ok ? preview.receipt : null;
+  return (
+    <section>
+      <h2>Receipt preview</h2>
+      <p className="lead">Computed by the deterministic engine from your contract, live Jira issues and the CSV. A preview is not saved, versioned or published.</p>
+      <div className="row"><button onClick={build} disabled={busy}>Build receipt preview</button></div>
+      {preview && !preview.ok && <ErrorBox error={preview.error} />}
+      {r && (
+        <article className="receipt">
+          <span className="stamp">PREVIEW, NOT SAVED</span>
+          <h3>{r.subject.name} <small>({r.subject.id})</small></h3>
+          <p className="headline">{r.headline}</p>
+          <div className="verdicts">
+            <Verdict label="Delivery" value={r.verdict.delivery} />
+            <Verdict label="Outcome" value={r.verdict.outcome} />
+          </div>
+          {r.commitments?.drift.differs && (
+            <p className="note">The outcome verdict is against the current promise. Against the original promise it is {String(r.commitments.drift.originalStatus).replace(/_/g, ' ')}.</p>
+          )}
+          {r.commitments && <CommitmentsView c={r.commitments} />}
+          <h4>How it was calculated</h4>
+          <table>
+            <tbody>
+              {[...r.delivery.steps, ...r.outcome.steps].map((s, i) => (
+                <tr key={i}><th>{s.label}</th><td>{s.formula}</td><td><strong>{s.result}</strong></td></tr>
+              ))}
+            </tbody>
+          </table>
+          {r.outcome.reasons.length > 0 && (
+            <ul>{r.outcome.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>
+          )}
+          <h4>Limitations</h4>
+          <ul>{r.limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>
+          <p className="mono">Dataset {r.dataset.hash.slice(0, 16)}... ({r.dataset.rowCount} rows). Fingerprint {r.fingerprint.slice(0, 16)}...</p>
+          <Warnings warnings={preview.warnings} />
+        </article>
+      )}
+      {r && preview.proof && <ProofPanel proof={preview.proof} />}
+      {r && (
+        <div className="save">
+          <h4>Save this receipt</h4>
+          <p>Saving recomputes the receipt from live Jira data on the server and stores it as the next version. Older versions are never changed. Saving identical inputs again adds nothing.</p>
+          <div className="row"><button onClick={save} disabled={busy}>Save this receipt version</button></div>
+          {saved && !saved.ok && <ErrorBox error={saved.error} />}
+          {saved?.ok && (
+            <div className={`box ${saved.created ? 'ok' : 'info'}`}>
+              <strong>{saved.created ? `Saved as version ${saved.receipt.version}` : `No change: identical to version ${saved.receipt.version}, nothing was added`}</strong>
+              <p className="mono">Proof digest {saved.proofDigest}</p>
+              {(saved.warnings ?? []).filter((w) => typeof w === 'string').map((w, i) => <p key={i} className="note">{w}</p>)}
+              <p className="note">Open the Saved receipts tab and enter {saved.receipt.subject.id} to see its history.</p>
+            </div>
+          )}
+        </div>
+      )}
+      <h3>Integration gates</h3>
+      <ul className="gates">
+        {gates?.map((g) => (
+          <li key={g.id}>
+            <span className={`pill ${g.status === 'implemented' ? 'indeterminate' : 'new'}`}>{g.status.replace(/_/g, ' ')}</span> {g.label}
+            <small> {g.note}</small>
+          </li>
+        )) ?? <li>Loading...</li>}
+      </ul>
+    </section>
+  );
+}
+
+function Pill({ ok, yes, no, legacy = false }) {
+  if (ok && legacy) return <span className="pill legacy" title="Saved by an earlier version of the app. Checked under the rules it was saved with.">legacy, {yes}</span>;
+  return <span className={`pill ${ok ? 'done' : 'new bad'}`}>{ok ? yes : no}</span>;
+}
+
+function SavedTab({ form }) {
+  const [id, setId] = useState(form.id ?? '');
+  const [history, setHistory] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setBusy(true);
+    setDetail(null);
+    setHistory(await call('getReceiptHistory', { subjectId: id }));
+    setBusy(false);
+  }
+  async function open(version) {
+    setBusy(true);
+    setDetail(await call('getSavedReceipt', { subjectId: id, version }));
+    setBusy(false);
+  }
+
+  const d = detail?.ok ? detail : null;
+  return (
+    <section>
+      <h2>Saved receipts</h2>
+      <p className="lead">Every version ever saved for a contract, oldest first. Each one is re-checked when it is loaded, so an edited record shows up here.</p>
+      <div className="row">
+        <input value={id} onChange={(e) => setId(e.target.value)} placeholder="Contract id, e.g. RET-1" aria-label="Contract id to look up" />
+        <button onClick={load} disabled={busy || !id.trim()}>Load history</button>
+      </div>
+      {history && !history.ok && <ErrorBox error={history.error} />}
+      {history?.ok && history.receipts.length === 0 && <p className="note">Nothing has been saved for this contract id.</p>}
+      {history?.ok && history.receipts.length > 0 && (
+        <>
+          <div className={`box ${history.allVerified && history.proofs.every((p) => p.ok) ? 'ok' : 'error'}`}>
+            <strong>{history.allVerified && history.proofs.every((p) => p.ok) ? 'Every version checks out' : 'A stored version failed its check'}</strong>
+          </div>
+          {history.integrity.some((i) => i.legacy) && (
+            <div className="box legacy">Some versions were saved by an earlier version of this app, before sealing. They are checked under the rules they were saved with; their limitations and timestamps cannot be checked.</div>
+          )}
+          {history.receipts.map((r, i) => {
+            const integ = history.integrity.find((x) => x.version === r.version);
+            const pr = history.proofs.find((x) => x.version === r.version);
+            return (
+              <div className="version" key={r.receiptId}>
+                <div className="issue-head">
+                  <strong>Version {r.version}</strong>
+                  <Pill ok={integ?.ok} legacy={integ?.legacy} yes="receipt verified" no="receipt failed check" />
+                  <Pill ok={pr?.ok} legacy={pr?.legacy} yes="proof verified" no={pr?.present ? 'proof failed check' : 'no proof stored'} />
+                </div>
+                <p className="headline">{r.headline}</p>
+                <small>Saved {r.createdAt}. {r.verdict.delivery.replace(/_/g, ' ')} delivery, {r.verdict.outcome.replace(/_/g, ' ')} outcome.</small>
+                <p className="mono">Fingerprint {r.fingerprint.slice(0, 16)}... {pr?.digest ? `Proof ${pr.digest.slice(0, 16)}...` : ''}</p>
+                {integ && !integ.ok && <ul>{integ.problems.map((p, j) => <li key={j}>{p}</li>)}</ul>}
+                {pr && !pr.ok && <ul>{pr.problems.map((p, j) => <li key={j}>{p}</li>)}</ul>}
+                <button onClick={() => open(r.version)} disabled={busy}>Show version {r.version}</button>
+              </div>
+            );
+          })}
+        </>
+      )}
+      {detail && !detail.ok && <ErrorBox error={detail.error} />}
+      {d && (
+        <article className="receipt">
+          <span className="stamp">SAVED, VERSION {d.receipt.version}</span>
+          <h3>{d.receipt.subject.name} <small>({d.receipt.subject.id})</small></h3>
+          <p className="headline">{d.receipt.headline}</p>
+          {d.receipt.commitments && <CommitmentsView c={d.receipt.commitments} />}
+          <h4>Limitations</h4>
+          <ul>{d.receipt.limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>
+          <p className="mono">Fingerprint {d.receipt.fingerprint}</p>
+        </article>
+      )}
+      {d?.proof && <ProofPanel proof={d.proof} />}
+    </section>
+  );
+}
+
+/** The Atlassian goals an issue contributes to, live from Teamwork Graph. Shown beside receipts, never stored in them. */
+function GoalLine({ issueKey }) {
+  const [g, setG] = useState(null);
+  useEffect(() => {
+    let live = true;
+    if (issueKey) {
+      call('getIssueGoals', { issueKey })
+        .then((x) => live && setG(x))
+        // Never leave the line silently blank: a failed request is shown as unavailable.
+        .catch((e) => live && setG({ ok: false, error: { code: 'REQUEST_FAILED', message: String(e?.message ?? e), transient: true } }));
+    }
+    return () => { live = false; };
+  }, [issueKey]);
+  if (!issueKey || !g) return null;
+  if (!g.ok) {
+    // Quiet but honest: never shown as "no goal". Atlassian's exact message is one hover away.
+    const why = g.error.transient ? 'Goal not available on this site right now.' : 'Goal could not be read.';
+    return <p className="note goal-line" title={`${g.error.code}: ${g.error.message}`}>{why}</p>;
+  }
+  if (g.goals.length === 0) return <p className="note goal-line">{issueKey} is not linked to an Atlassian goal that you can see.</p>;
+  return (
+    <div className="goal-line">
+      <span className="goal-label">Contributes to goal{g.goals.length > 1 ? 's' : ''}{g.via ? ` (through ${g.via})` : ''}</span>
+      {g.goals.map((x) => (
+        <span key={x.id ?? x.name} className="goal-chip">
+          {x.url ? <button className="link" onClick={() => openUrl(x.url)}>{x.key ? `${x.key} ` : ''}{x.name}</button> : <strong>{x.name}</strong>}
+          {x.archived && <small> (archived)</small>}
+        </span>
+      ))}
+      {g.cached && (
+        <small className="goal-cached" title={`Live goal check unavailable (${g.liveError?.code ?? 'unknown'}). Showing what you were last shown.`}>
+          last confirmed {new Date(g.confirmedAt).toLocaleString()}
+        </small>
+      )}
+    </div>
+  );
+}
+
+const VERDICT_LABEL = {
+  completed: 'Completed', partial: 'Partly done', not_completed: 'Not completed', no_linked_work: 'No linked work',
+  achieved: 'Achieved', not_achieved: 'Not achieved', insufficient_evidence: 'Insufficient evidence',
+};
+const label = (v) => VERDICT_LABEL[v] ?? String(v ?? '').replace(/_/g, ' ');
+
+function IssuePanel({ issueKey }) {
+  const [r, setR] = useState(null);
+  useEffect(() => {
+    let live = true;
+    call('getIssueReceipts', { issueKey }).then((x) => live && setR(x));
+    return () => { live = false; };
+  }, [issueKey]);
+
+  if (!r) return <p className="note">Loading outcome receipts for {issueKey}...</p>;
+  if (!r.ok) return <ErrorBox error={r.error} />;
+  if (r.receipts.length === 0) {
+    return (
+      <div className="panel">
+        <GoalLine issueKey={issueKey} />
+        <p>No saved outcome receipt includes {issueKey} yet{r.partial ? ' (only part of storage was searched)' : ''}.</p>
+        <p className="note">Open Apps, then Goal to Outcome Receipt, to write the promised outcome and link this work to it.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="panel">
+      <GoalLine issueKey={issueKey} />
+      {r.receipts.map((x) => {
+        const trusted = x.verification.receiptVerified && x.verification.proofVerified;
+        return (
+          <div className="panel-receipt" key={x.contractId}>
+            <div className="issue-head">
+              <strong>{x.contractName ?? x.contractId}</strong>
+              <small>{x.contractId}, version {x.version} of {x.versions}{x.throughChildren ? `, covers child work of ${issueKey}` : ''}</small>
+              <Pill ok={trusted} legacy={x.verification.legacy} yes="verified" no="failed its check" />
+            </div>
+            {!trusted && <div className="box error"><strong>Do not rely on this receipt.</strong> A stored record failed its integrity check.</div>}
+            <p className="headline">{x.headline}</p>
+            <div className="verdicts">
+              <div className="verdict"><span>Delivery</span><strong>{label(x.verdict.delivery)}</strong>{x.delivery.completion && <small>{x.delivery.done} of {x.delivery.counted} done</small>}</div>
+              <div className="verdict"><span>Outcome</span><strong>{label(x.verdict.outcome)}</strong>{x.outcome.progressToTarget && <small>{x.outcome.progressToTarget} of the way to the {x.promise?.drift?.differs ? 'current ' : ''}target</small>}</div>
+            </div>
+            {x.promise?.drift?.differs && (
+              <p className="note">The promise was changed after it was made. Against the original promise the outcome is {label(x.promise.drift.originalStatus).toLowerCase()}.</p>
+            )}
+            <p className="note attribution">{x.limitations[0]}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function App() {
+  const [place, setPlace] = useState(null);
+  useEffect(() => {
+    where().then(setPlace);
+  }, []);
+  if (place === null) return null;
+  if (place.kind === 'issuePanel') return <main className="in-panel"><IssuePanel issueKey={place.issueKey} /></main>;
+  return <FullApp hostShowsTitle={place.hostShowsTitle === true} />;
+}
+
+function FullApp({ hostShowsTitle = false }) {
+  const [tab, setTab] = useState(0);
+  const [form, setForm] = useState(INITIAL_FORM);
+  const [keysText, setKeysText] = useState('');
+  const [evidence, setEvidence] = useState(null);
+  const [csvText, setCsvText] = useState('');
+  const [csvResult, setCsvResult] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [amendments, setAmendments] = useState([]);
+
+  return (
+    <main>
+      <header>
+        {!hostShowsTitle && <h1>Goal to Outcome Receipt</h1>}
+        <nav role="tablist">
+          {TABS.map((t, i) => (
+            <button key={t} role="tab" aria-selected={tab === i} className={tab === i ? 'active' : ''} onClick={() => setTab(i)}>{t}</button>
+          ))}
+        </nav>
+      </header>
+      {tab === 0 && <ContractTab form={form} set={setForm} amendments={amendments} setAmendments={setAmendments} />}
+      {tab === 1 && <JiraTab keysText={keysText} setKeysText={setKeysText} form={form} evidence={evidence} setEvidence={setEvidence} />}
+      {tab === 2 && <CsvTab csvText={csvText} setCsvText={setCsvText} csvResult={csvResult} setCsvResult={setCsvResult} />}
+      {tab === 4 && <SavedTab form={form} />}
+      {tab === 3 && <ReceiptTab form={form} amendments={amendments} keysText={keysText} csvText={csvText} preview={preview} setPreview={setPreview} />}
+    </main>
+  );
+}
