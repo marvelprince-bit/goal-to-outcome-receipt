@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { call, openUrl, where } from './api.js';
 import { helpFor } from './errors.js';
 
@@ -25,6 +25,55 @@ const INITIAL_FORM = {
 };
 
 const num = (s) => (String(s).trim() === '' ? undefined : Number(s));
+
+/** Timestamps are shown in UTC for everyone, so two readers never see different times for the same record. */
+export function fmtWhen(iso) {
+  if (typeof iso !== 'string' || iso === '') return 'unknown time';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const hasTime = iso.length > 10;
+  const date = d.toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' });
+  return hasTime ? `${date}, ${d.toLocaleTimeString('en-US', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' })} UTC` : date;
+}
+
+const FIELD_LABEL = {
+  'target.value': 'Target',
+  direction: 'Direction',
+  cadence: 'Reporting cadence',
+  'baseline.start': 'Baseline start',
+  'baseline.end': 'Baseline end',
+  'baseline.value': 'Baseline value',
+  'observation.start': 'Observation start',
+  'observation.end': 'Observation end',
+  minPoints: 'Minimum data points',
+  maxMissingRatio: 'Max missing ratio',
+};
+const fieldLabel = (path) => FIELD_LABEL[path] ?? path;
+
+/**
+ * A worked example a reviewer can load in one click: a retention promise of 78 that was lowered to 72 after the
+ * results were in. ALL NUMBERS ARE INVENTED. Jira keys are left to the reader, because they differ on every site.
+ */
+const EXAMPLE = {
+  form: {
+    ...{ id: 'EXAMPLE-1', name: 'Example: win-back program, 90-day retention to 78%' },
+    direction: 'increase',
+    cadence: 'monthly',
+    contractDate: '2026-08-25',
+    baselineStart: '2026-06-01',
+    baselineEnd: '2026-08-31',
+    baselineValue: '',
+    observationStart: '2026-09-01',
+    observationEnd: '2026-11-30',
+    target: '78',
+    minPoints: '3',
+    maxMissingRatio: '0.25',
+    approvedAt: '2026-08-25T09:00',
+    dataRecordedAt: '2026-12-05T09:00',
+  },
+  amendments: [{ approvedAt: '2026-12-10T10:00', target: '72', observationStart: '', observationEnd: '' }],
+  csv: ['date,value', '2026-06-01,70', '2026-07-01,70.5', '2026-08-01,71', '2026-09-01,72.5', '2026-10-01,73', '2026-11-01,74.5'].join('\n'),
+};
 
 function buildContract(f) {
   const baseline = { start: f.baselineStart, end: f.baselineEnd };
@@ -133,12 +182,16 @@ function Field({ label, children, hint }) {
   );
 }
 
-function ContractTab({ form, set, amendments, setAmendments }) {
+function ContractTab({ form, set, amendments, setAmendments, onExample }) {
   const bind = (k) => ({ value: form[k], onChange: (e) => set({ ...form, [k]: e.target.value }) });
   return (
     <section>
       <h2>Outcome contract</h2>
       <p className="lead">Write down what must change, by how much, and how it will be judged, before looking at the result.</p>
+      <div className="box info example">
+        <strong>New here?</strong> Load a worked example: a retention promise of 78 that was lowered to 72 after the results were in. It fills this form, one amendment and the CSV. You then add your own Jira work on the next tab. The numbers are invented.
+        <div className="row"><button onClick={onExample}>Load the example</button></div>
+      </div>
       <div className="grid">
         <Field label="Contract id"><input {...bind('id')} placeholder="RET-1" /></Field>
         <Field label="Name"><input {...bind('name')} placeholder="Improve 90 day retention" /></Field>
@@ -320,12 +373,55 @@ function CsvTab({ csvText, setCsvText, csvResult, setCsvResult }) {
   );
 }
 
-function Verdict({ label, value }) {
+function Verdict({ label: title, value, detail }) {
   return (
     <div className="verdict">
-      <small>{label}</small>
-      <strong>{String(value).replace(/_/g, ' ')}</strong>
+      <small>{title}</small>
+      <strong>{label(value)}</strong>
+      {detail && <small>{detail}</small>}
     </div>
+  );
+}
+
+const pctText = (x) => (typeof x === 'number' && Number.isFinite(x) ? `${Math.round(x * 100)}%` : null);
+
+/** The receipt itself, identical for a preview and a saved version, so what is saved is exactly what was shown. */
+function ReceiptBody({ r, stamp, warnings }) {
+  const d = r.delivery ?? {};
+  const o = r.outcome ?? {};
+  const drift = r.commitments?.drift;
+  const progress = pctText(o.progress);
+  return (
+    <article className="receipt">
+      <span className="stamp">{stamp}</span>
+      <h3>{r.subject.name} <small>({r.subject.id}{r.createdAt ? `, saved ${fmtWhen(r.createdAt)}` : ''})</small></h3>
+      <p className="headline">{r.headline}</p>
+      <div className="verdicts">
+        <Verdict label="Delivery" value={r.verdict.delivery} detail={typeof d.total === 'number' ? `${d.done} of ${d.total} linked work items done` : null} />
+        <Verdict label="Outcome" value={r.verdict.outcome} detail={progress ? `${progress} of the way to the ${drift?.differs ? 'current ' : ''}target` : null} />
+      </div>
+      {drift?.differs && (
+        <p className="note">The outcome verdict is against the current promise. Against the original promise it is {label(drift.originalStatus).toLowerCase()}.</p>
+      )}
+      {r.commitments && <CommitmentsView c={r.commitments} />}
+      {(d.steps?.length || o.steps?.length) ? (
+        <>
+          <h4>How it was calculated</h4>
+          <table>
+            <tbody>
+              {[...(d.steps ?? []), ...(o.steps ?? [])].map((s, i) => (
+                <tr key={i}><th>{s.label}</th><td>{s.formula}</td><td><strong>{s.result}</strong></td></tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : null}
+      {o.reasons?.length > 0 && <ul>{o.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+      <h4>Limitations</h4>
+      <ul>{r.limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>
+      <p className="mono">{r.dataset?.hash ? `Dataset ${r.dataset.hash.slice(0, 16)}... (${r.dataset.rowCount} rows). ` : ''}Fingerprint {r.fingerprint}</p>
+      <Warnings warnings={warnings} />
+    </article>
   );
 }
 
@@ -337,17 +433,17 @@ function CommitmentsView({ c }) {
       {c.drift.differs ? (
         <div className="box info">
           <strong>Promise drift</strong>
-          <p>The same evidence gives different results against the two promises: {String(c.drift.originalStatus).replace(/_/g, ' ')} against the original, {String(c.drift.currentStatus).replace(/_/g, ' ')} against the current one.</p>
+          <p>The same evidence gives different results against the two promises: {label(c.drift.originalStatus).toLowerCase()} against the original, {label(c.drift.currentStatus).toLowerCase()} against the current one.</p>
         </div>
       ) : (
         <p>The result is the same against the original and the current promise.</p>
       )}
       {c.amendments.map((a, i) => (
         <div className="amend-read" key={i}>
-          <strong>Version {a.from} to {a.to}, approved {a.approvedAt}</strong>
+          <strong>Version {a.from} to {a.to}, approved {fmtWhen(a.approvedAt)}</strong>
           <ul>
             {a.changes.map((x, j) => (
-              <li key={j}>{x.path}: {String(x.from)} to {String(x.to)}</li>
+              <li key={j}>{fieldLabel(x.path)}: {String(x.from)} to {String(x.to)}</li>
             ))}
           </ul>
           <small>After the window opened: {yesNo(a.afterWindowOpened)}. After it closed: {yesNo(a.afterWindowClosed)}. After the data was recorded: {yesNo(a.afterDataRecorded)}.</small>
@@ -406,36 +502,7 @@ function ReceiptTab({ form, amendments, keysText, csvText, preview, setPreview }
       <p className="lead">Computed by the deterministic engine from your contract, live Jira issues and the CSV. A preview is not saved, versioned or published.</p>
       <div className="row"><button onClick={build} disabled={busy}>Build receipt preview</button></div>
       {preview && !preview.ok && <ErrorBox error={preview.error} />}
-      {r && (
-        <article className="receipt">
-          <span className="stamp">PREVIEW, NOT SAVED</span>
-          <h3>{r.subject.name} <small>({r.subject.id})</small></h3>
-          <p className="headline">{r.headline}</p>
-          <div className="verdicts">
-            <Verdict label="Delivery" value={r.verdict.delivery} />
-            <Verdict label="Outcome" value={r.verdict.outcome} />
-          </div>
-          {r.commitments?.drift.differs && (
-            <p className="note">The outcome verdict is against the current promise. Against the original promise it is {String(r.commitments.drift.originalStatus).replace(/_/g, ' ')}.</p>
-          )}
-          {r.commitments && <CommitmentsView c={r.commitments} />}
-          <h4>How it was calculated</h4>
-          <table>
-            <tbody>
-              {[...r.delivery.steps, ...r.outcome.steps].map((s, i) => (
-                <tr key={i}><th>{s.label}</th><td>{s.formula}</td><td><strong>{s.result}</strong></td></tr>
-              ))}
-            </tbody>
-          </table>
-          {r.outcome.reasons.length > 0 && (
-            <ul>{r.outcome.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>
-          )}
-          <h4>Limitations</h4>
-          <ul>{r.limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>
-          <p className="mono">Dataset {r.dataset.hash.slice(0, 16)}... ({r.dataset.rowCount} rows). Fingerprint {r.fingerprint.slice(0, 16)}...</p>
-          <Warnings warnings={preview.warnings} />
-        </article>
-      )}
+      {r && <ReceiptBody r={r} stamp="PREVIEW, NOT SAVED" warnings={preview.warnings} />}
       {r && preview.proof && <ProofPanel proof={preview.proof} />}
       {r && (
         <div className="save">
@@ -448,7 +515,7 @@ function ReceiptTab({ form, amendments, keysText, csvText, preview, setPreview }
               <strong>{saved.created ? `Saved as version ${saved.receipt.version}` : `No change: identical to version ${saved.receipt.version}, nothing was added`}</strong>
               <p className="mono">Proof digest {saved.proofDigest}</p>
               {(saved.warnings ?? []).filter((w) => typeof w === 'string').map((w, i) => <p key={i} className="note">{w}</p>)}
-              <p className="note">Open the Saved receipts tab and enter {saved.receipt.subject.id} to see its history.</p>
+              <p className="note">Open the Saved receipts tab to see it, with every earlier version of {saved.receipt.subject.id}.</p>
             </div>
           )}
         </div>
@@ -471,44 +538,97 @@ function Pill({ ok, yes, no, legacy = false }) {
   return <span className={`pill ${ok ? 'done' : 'new bad'}`}>{ok ? yes : no}</span>;
 }
 
+/** Scroll an element to the top of the view. Harmless if the browser refuses (for example inside a sandboxed frame). */
+function bringIntoView(el) {
+  if (!el || typeof el.scrollIntoView !== 'function') return;
+  try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { /* staying put is acceptable */ }
+}
+
 function SavedTab({ form }) {
   const [id, setId] = useState(form.id ?? '');
+  const [list, setList] = useState(null);
   const [history, setHistory] = useState(null);
   const [detail, setDetail] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  async function load() {
+  useEffect(() => {
+    let live = true;
+    call('listSavedReceipts', {})
+      .then((x) => live && setList(x))
+      .catch((e) => live && setList({ ok: false, error: { code: 'REQUEST_FAILED', message: String(e?.message ?? e) } }));
+    return () => { live = false; };
+  }, []);
+
+  const historyRef = useRef(null);
+  const detailRef = useRef(null);
+  // Bring what was just loaded into view; the list above can push it off-screen.
+  useEffect(() => { if (history) bringIntoView(historyRef.current); }, [history]);
+  useEffect(() => { if (detail) bringIntoView(detailRef.current); }, [detail]);
+
+  async function load(which = id) {
     setBusy(true);
+    setId(which);
     setDetail(null);
-    setHistory(await call('getReceiptHistory', { subjectId: id }));
-    setBusy(false);
+    try {
+      setHistory(await call('getReceiptHistory', { subjectId: which }));
+    } catch (e) {
+      setHistory({ ok: false, error: { code: 'REQUEST_FAILED', message: String(e?.message ?? e), transient: true } });
+    } finally {
+      setBusy(false);
+    }
   }
   async function open(version) {
     setBusy(true);
-    setDetail(await call('getSavedReceipt', { subjectId: id, version }));
-    setBusy(false);
+    try {
+      setDetail(await call('getSavedReceipt', { subjectId: id, version }));
+    } catch (e) {
+      setDetail({ ok: false, error: { code: 'REQUEST_FAILED', message: String(e?.message ?? e), transient: true } });
+    } finally {
+      setBusy(false);
+    }
   }
 
   const d = detail?.ok ? detail : null;
   return (
     <section>
       <h2>Saved receipts</h2>
-      <p className="lead">Every version ever saved for a contract, oldest first. Each one is re-checked when it is loaded, so an edited record shows up here.</p>
+      <p className="lead">Every receipt you can see, newest first. Each one is re-checked every time it is loaded, so an edited record shows up as failed.</p>
+      {list === null && <p className="note">Loading saved receipts...</p>}
+      {list && !list.ok && <ErrorBox error={list.error} />}
+      {list?.ok && list.receipts.length === 0 && <p className="note">No saved receipts that you can see yet. Build one on the Receipt preview tab and save it.</p>}
+      {list?.ok && list.receipts.length > 0 && (
+        <ul className="saved-list">
+          {list.receipts.map((x) => {
+            const trusted = x.verification.receiptVerified && x.verification.proofVerified;
+            return (
+              <li key={x.contractId}>
+                <button className={`saved-item ${history?.ok && id === x.contractId ? 'current' : ''}`} onClick={() => load(x.contractId)} disabled={busy}>
+                  <span className="saved-name"><strong>{x.contractName ?? x.contractId}</strong> <small>{x.contractId}, {x.versions} version{x.versions > 1 ? 's' : ''}, saved {fmtWhen(x.savedAt)}</small></span>
+                  <span className="saved-verdicts">Delivery: {label(x.verdict.delivery)}. Outcome: {label(x.verdict.outcome)}.{x.promise?.drift?.differs ? ' Promise changed.' : ''}</span>
+                  <Pill ok={trusted} legacy={x.verification.legacy} yes="verified" no="failed its check" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {list?.ok && list.truncated && <p className="note">Showing the 30 most recent. Look up an older one by its id below.</p>}
       <div className="row">
-        <input value={id} onChange={(e) => setId(e.target.value)} placeholder="Contract id, e.g. RET-1" aria-label="Contract id to look up" />
-        <button onClick={load} disabled={busy || !id.trim()}>Load history</button>
+        <input value={id} onChange={(e) => setId(e.target.value)} placeholder="Or enter a contract id, e.g. RET-1" aria-label="Contract id to look up" />
+        <button onClick={() => load(id)} disabled={busy || !id.trim()}>Load history</button>
       </div>
+      <div ref={historyRef} className="scroll-anchor" />
       {history && !history.ok && <ErrorBox error={history.error} />}
       {history?.ok && history.receipts.length === 0 && <p className="note">Nothing has been saved for this contract id.</p>}
       {history?.ok && history.receipts.length > 0 && (
         <>
           <div className={`box ${history.allVerified && history.proofs.every((p) => p.ok) ? 'ok' : 'error'}`}>
-            <strong>{history.allVerified && history.proofs.every((p) => p.ok) ? 'Every version checks out' : 'A stored version failed its check'}</strong>
+            <strong>{history.allVerified && history.proofs.every((p) => p.ok) ? `Every version of ${id} checks out` : 'A stored version failed its check'}</strong>
           </div>
           {history.integrity.some((i) => i.legacy) && (
             <div className="box legacy">Some versions were saved by an earlier version of this app, before sealing. They are checked under the rules they were saved with; their limitations and timestamps cannot be checked.</div>
           )}
-          {history.receipts.map((r, i) => {
+          {history.receipts.map((r) => {
             const integ = history.integrity.find((x) => x.version === r.version);
             const pr = history.proofs.find((x) => x.version === r.version);
             return (
@@ -519,28 +639,20 @@ function SavedTab({ form }) {
                   <Pill ok={pr?.ok} legacy={pr?.legacy} yes="proof verified" no={pr?.present ? 'proof failed check' : 'no proof stored'} />
                 </div>
                 <p className="headline">{r.headline}</p>
-                <small>Saved {r.createdAt}. {r.verdict.delivery.replace(/_/g, ' ')} delivery, {r.verdict.outcome.replace(/_/g, ' ')} outcome.</small>
+                <small>Saved {fmtWhen(r.createdAt)}. Delivery: {label(r.verdict.delivery)}. Outcome: {label(r.verdict.outcome)}.</small>
                 <p className="mono">Fingerprint {r.fingerprint.slice(0, 16)}... {pr?.digest ? `Proof ${pr.digest.slice(0, 16)}...` : ''}</p>
                 {integ && !integ.ok && <ul>{integ.problems.map((p, j) => <li key={j}>{p}</li>)}</ul>}
                 {pr && !pr.ok && <ul>{pr.problems.map((p, j) => <li key={j}>{p}</li>)}</ul>}
+                {pr?.ok && pr.notes?.length > 0 && <p className="note">{pr.notes.join(' ')}</p>}
                 <button onClick={() => open(r.version)} disabled={busy}>Show version {r.version}</button>
               </div>
             );
           })}
         </>
       )}
+      <div ref={detailRef} className="scroll-anchor" />
       {detail && !detail.ok && <ErrorBox error={detail.error} />}
-      {d && (
-        <article className="receipt">
-          <span className="stamp">SAVED, VERSION {d.receipt.version}</span>
-          <h3>{d.receipt.subject.name} <small>({d.receipt.subject.id})</small></h3>
-          <p className="headline">{d.receipt.headline}</p>
-          {d.receipt.commitments && <CommitmentsView c={d.receipt.commitments} />}
-          <h4>Limitations</h4>
-          <ul>{d.receipt.limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>
-          <p className="mono">Fingerprint {d.receipt.fingerprint}</p>
-        </article>
-      )}
+      {d && <ReceiptBody r={d.receipt} stamp={`SAVED, VERSION ${d.receipt.version}`} />}
       {d?.proof && <ProofPanel proof={d.proof} />}
     </section>
   );
@@ -675,7 +787,21 @@ function FullApp({ hostShowsTitle = false }) {
           ))}
         </nav>
       </header>
-      {tab === 0 && <ContractTab form={form} set={setForm} amendments={amendments} setAmendments={setAmendments} />}
+      {tab === 0 && (
+        <ContractTab
+          form={form}
+          set={setForm}
+          amendments={amendments}
+          setAmendments={setAmendments}
+          onExample={() => {
+            setForm({ ...form, ...EXAMPLE.form });
+            setAmendments(EXAMPLE.amendments.map((a) => ({ ...a })));
+            setCsvText(EXAMPLE.csv);
+            setCsvResult(null);
+            setPreview(null);
+          }}
+        />
+      )}
       {tab === 1 && <JiraTab keysText={keysText} setKeysText={setKeysText} form={form} evidence={evidence} setEvidence={setEvidence} />}
       {tab === 2 && <CsvTab csvText={csvText} setCsvText={setCsvText} csvResult={csvResult} setCsvResult={setCsvResult} />}
       {tab === 4 && <SavedTab form={form} />}

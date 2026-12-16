@@ -82,3 +82,14 @@ input.wide { flex: 1; min-width: 320px; }
 .goal-chip button.link { font-weight: 600; }
 .goal-cached { color: #626f86; }
 .goal-why { color: #626f86; word-break: break-word; }
+
+.example { margin: 8px 0 16px; }
+.example .row { margin-top: 8px; }
+.saved-list { list-style: none; padding: 0; margin: 0 0 16px; }
+.saved-list li { margin: 0 0 8px; }
+.saved-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; width: 100%; text-align: left; background: #fff; color: #172b4d; border: 1px solid #dfe1e6; border-radius: 6px; padding: 10px 12px; cursor: pointer; }
+.saved-item:hover, .saved-item.current { border-color: #0c66e4; background: #f4f8ff; }
+.saved-item .saved-name { flex: 1 1 100%; }
+.saved-item .saved-name small { color: #626f86; margin-left: 6px; }
+.saved-item .saved-verdicts { flex: 1 1 auto; font-size: 13px; }
+.scroll-anchor { height: 0; scroll-margin-top: 12px; }
