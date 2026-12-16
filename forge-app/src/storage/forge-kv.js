@@ -13,6 +13,7 @@ export function createForgeKv(store = kvs) {
   return {
     get: (key) => store.get(key),
     set: (key, value) => store.set(key, value),
+    delete: (key) => store.delete(key),
     async setIfAbsent(key, value) {
       try {
         await store.set(key, value, { keyPolicy: 'FAIL_IF_EXISTS' });

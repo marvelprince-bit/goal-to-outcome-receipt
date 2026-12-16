@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { buildHeadline, canonicalJson, ENGINE_ID, nextReceiptVersion, verifyAmendedReceipt, verifyProofPackage } from '../../../src/engine/index.js';
+import { buildHeadline, canonicalJson, ENGINE_ID, nextReceiptVersion, PRIOR_ENGINE_IDS, verifyAmendedReceipt, verifyProofPackage } from '../../../src/engine/index.js';
 
 /**
  * Append only receipt storage over an injected key value interface:
@@ -13,6 +13,8 @@ import { buildHeadline, canonicalJson, ENGINE_ID, nextReceiptVersion, verifyAmen
  *                      receipt:<type>:<id>:v<N>:proof  legacy only: proofs saved before 2026-12-16 lived beside the version
  *                      receipt:<type>:<id>:index       { latestVersion, latestFingerprint, updatedAt } (a hint, repaired on read)
  *                      link:issue:<KEY>:<type>:<id>    which contracts include a Jira issue (backfilled once for old data)
+ *                      link:pending:<type>:<id>:v<N>   written after a version, removed once all its issue links are
+ *                                                       written; the issue panel re-writes links for any left behind
  *
  * Guarantees: a version is written once and never overwritten. A new version is accepted only if its proof names the
  * actual previous version's proof as predecessor, so a save that raced another save cannot break the chain. Every
@@ -43,6 +45,9 @@ const proofKey = (s, n) => `${versionKey(s, n)}:proof`;
 const linkKey = (issueKey, s) => `link:issue:${issueKey}:${s.type}:${s.id}`;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/;
 const BACKFILL_FLAG = 'link:backfill:v1';
+const PENDING_PREFIX = 'link:pending:';
+const pendingKey = (s, n) => `${PENDING_PREFIX}${s.type}:${s.id}:v${n}`;
+
 const MAX_RECORD_BYTES = 230 * 1024;
 const SCHEMAS = ['outcome-receipt/1', 'outcome-receipt/2'];
 
@@ -121,9 +126,10 @@ export function verifyReceipt(r) {
 export function checkStoredProof(receipt, proof, previousDigest, { legacy = false } = {}) {
   if (proof === undefined || proof === null) return { present: false, ok: false, digest: null, problems: ['No proof package was stored for this version.'] };
   const v = verifyProofPackage(proof);
-  // Readable sentences, not bare check ids. A legacy proof made by an older engine cannot be replayed here; that is a
-  // note, not a failure, as long as its digests still match its contents.
-  const olderEngine = legacy && proof.engine !== ENGINE_ID;
+  // Readable sentences, not bare check ids. A proof made by an earlier engine that really existed cannot be replayed
+  // here (the calculation or its wording has since changed); that is a note, not a failure, as long as its digests,
+  // computed with its own engine, still match its contents. Unknown engine names are not given this allowance.
+  const olderEngine = PRIOR_ENGINE_IDS.includes(proof.engine);
   const replayIds = ['ENGINE_VERSION', 'REPLAY', 'RESULT_MATCHES_REPLAY'];
   const notes = olderEngine ? [`Made by ${proof.engine}; this version cannot replay it, but its digests were checked.`] : [];
   const problems = (v.checks ?? []).filter((c) => !c.ok && !(olderEngine && replayIds.includes(c.id))).map((c) => c.message);
@@ -136,7 +142,7 @@ export function checkStoredProof(receipt, proof, previousDigest, { legacy = fals
     if (changed.length) problems.push(`The stored receipt differs from what its proof recomputes: ${changed.join(', ')}.`);
   }
   if ((proof?.inputs?.previousProofDigest ?? null) !== (previousDigest ?? null)) problems.push('The proof chain is broken: the predecessor digest does not match the previous version.');
-  return { present: true, ok: problems.length === 0, digest: proof?.digests?.proof ?? null, problems, legacy: olderEngine, notes };
+  return { present: true, ok: problems.length === 0, digest: proof?.digests?.proof ?? null, problems, legacy: legacy === true && olderEngine, olderEngine, notes };
 }
 
 /**
@@ -223,6 +229,42 @@ export function createReceiptStore(kv) {
     return warnings;
   }
 
+  async function clearPending(subject, n) {
+    if (typeof kv.delete !== 'function') return;
+    try {
+      await kv.delete(pendingKey(subject, n));
+    } catch {
+      // A marker left behind only costs one idempotent repair later.
+    }
+  }
+
+  /**
+   * Re-writes issue links for versions whose link writes did not all succeed. Bounded to one page of markers per call.
+   * A marker is removed only once every link for its version is written, so a repair that fails is retried next time.
+   */
+  async function repairPendingLinks(nowIso) {
+    const page = await kv.listByPrefix(PENDING_PREFIX);
+    let remaining = 0;
+    for (const { key } of page.results) {
+      const m = /^([a-z][a-z0-9-]{0,31}):(.+):v(\d+)$/.exec(key.slice(PENDING_PREFIX.length));
+      if (!m) continue;
+      const subject = { type: m[1], id: m[2] };
+      const n = Number(m[3]);
+      if (!validateSubject(subject).ok) continue;
+      const record = await kv.get(versionKey(subject, n));
+      if (record === undefined) {
+        // Markers are written only after the version, so this one is left from storage that was later cleared.
+        await clearPending(subject, n);
+        continue;
+      }
+      const proof = await proofFor(subject, n, record);
+      const w = await writeLinks(subject, n, proof, nowIso);
+      if (w.length === 0) await clearPending(subject, n);
+      else remaining += 1;
+    }
+    return { remaining: remaining + (page.nextCursor ? 1 : 0) };
+  }
+
   return {
     /**
      * Adds a receipt version, or returns the existing latest one if nothing that matters changed.
@@ -237,7 +279,8 @@ export function createReceiptStore(kv) {
         const cur = await resolveLatest(s.subject);
         if (!cur.ok) return cur;
         const { receipt, created } = nextReceiptVersion(cur.latest ? [cur.latest] : [], core, nowIso);
-        if (!created) return { ok: true, receipt: cur.latest, created: false };
+        // Nothing new: report the proof that is actually stored, which may come from a save that landed first.
+        if (!created) return { ok: true, receipt: cur.latest, created: false, proofDigest: cur.latestProof?.digests?.proof ?? null };
         // The new proof must name the proof of the version it follows. If another save landed in between, the
         // predecessor is stale and the chain would break, so the caller recomputes and retries instead.
         if (proof) {
@@ -261,13 +304,33 @@ export function createReceiptStore(kv) {
       }
       // From here the version is saved. Links and the index are hints that reads can do without, so failures are
       // reported as warnings and never as "nothing was saved".
+      // Mark the links as pending first, so a failure writing them is repaired by the issue panel instead of hiding
+      // the receipt there. The marker is removed once every link is written.
+      const hasLinks = linkedOf(proof ? [proof] : []).keys.length > 0;
+      let marked = false;
+      if (hasLinks) {
+        try {
+          await kv.set(pendingKey(s.subject, stored.version), { contractId: s.subject.id, version: stored.version, at: nowIso });
+          marked = true;
+        } catch {
+          // Reported below only if the links themselves also fail.
+        }
+      }
       const warnings = await writeLinks(s.subject, stored.version, proof, nowIso);
+      if (warnings.length === 0) {
+        if (marked) await clearPending(s.subject, stored.version);
+      } else if (marked) {
+        warnings.push('The issue panel will add the missing links the next time it is opened.');
+      } else {
+        warnings.push('The missing links could not be queued for repair either. The receipt is saved and shows on the Saved receipts page; save it again to restore it in the issue panel.');
+      }
       try {
         await kv.set(indexKey(s.subject), { latestVersion: stored.version, latestFingerprint: stored.fingerprint, updatedAt: nowIso });
       } catch {
         warnings.unshift('Saved, but the index update failed. It is repaired automatically on the next save.');
       }
-      return warnings.length ? { ok: true, receipt: stored, created: true, warnings } : { ok: true, receipt: stored, created: true };
+      const proofDigest = proof?.digests?.proof ?? null;
+      return warnings.length ? { ok: true, receipt: stored, created: true, proofDigest, warnings } : { ok: true, receipt: stored, created: true, proofDigest };
     },
 
     /** Digest of the latest stored proof, or null when there is none yet. Used to chain the next version's proof. */
@@ -345,6 +408,8 @@ export function createReceiptStore(kv) {
           if (!b.ok) return b;
           partial = !b.complete;
         }
+        const repair = await repairPendingLinks(new Date().toISOString());
+        if (repair.remaining > 0) partial = true;
         const ids = new Set();
         let cursor;
         do {
