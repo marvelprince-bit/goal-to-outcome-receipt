@@ -28,7 +28,7 @@ The browser never sends a receipt. It sends the inputs, and the backend recomput
 | --- | --- |
 | Two people save the same contract at once | One wins the create-only write. The other's proof names a stale predecessor, so it is refused and recomputed against the new latest version (up to 3 attempts). The chain stays intact |
 | Crash during the save | The version and its proof are one write, so either both exist or neither does. "Nothing was saved" is only said when that is true |
-| Crash after the save (links or index) | Reported as saved, with a warning. Reads repair the index. Missing issue links are re-written the next time any issue panel is opened. If storage also failed to record that repair is needed, the warning says to save again |
+| Crash after the save (links or index) | Reported as saved, with a warning. Reads repair the index. Missing issue links are re-written the next time any issue panel is opened. If storage also failed to record that repair is needed, the warning says to save again, and saving the same receipt again writes any missing links without creating a version |
 | Two identical saves at once | No second version. Both callers get the digest of the proof actually stored |
 | Someone without access to the linked Jira work | Cannot read the receipt, cannot add a version to it, and is not told which issues are hidden. Access is checked against exactly the versions the new one would follow: if anyone saves in between, the check runs again, so a save that started before the contract existed cannot slip in afterwards. A brand new contract can be saved by anyone who can run the app |
 | Receipts saved before issue links existed | Links are backfilled once per site on first panel use, so no receipt drops out of the panel |
