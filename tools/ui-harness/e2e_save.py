@@ -1,6 +1,12 @@
 from playwright.sync_api import sync_playwright
 import urllib.request
 CSV = "date,value\n2026-01-01,64\n2026-02-01,65\n2026-03-01,66\n2026-04-01,71\n2026-05-01,72\n2026-06-01,73\n"
+def in_view(pg, idx):
+    # The anchor sits at the top of the view, or the page is scrolled as far as it can go.
+    pg.wait_for_timeout(900)
+    return pg.evaluate("""(i) => { const a = document.querySelectorAll('.scroll-anchor')[i]; const top = a.getBoundingClientRect().top;
+      const atEnd = window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 2;
+      return window.scrollY > 0 && (Math.abs(top - 12) < 40 || (atEnd && top >= 0 && top < window.innerHeight)); }""", idx)
 def ok(label, cond): print(('OK   ' if cond else 'FAIL ') + label)
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
@@ -43,16 +49,29 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=Saved as version 2')
     ok('changed promise saves as version 2', True)
     pg.get_by_role('tab', name='Saved receipts').click()
-    pg.get_by_label('Contract id to look up').fill('DEMO-SAVE')
-    pg.get_by_role('button', name='Load history').click()
-    pg.wait_for_selector('text=Every version checks out')
+    # The saved receipt is listed without typing its id, with plain verdict words and a readable date.
+    pg.wait_for_selector('.saved-item')
+    t = pg.inner_text('main')
+    ok('saved list shows the receipt without typing an id', 'Saved demo' in t and 'DEMO-SAVE, 2 versions' in t)
+    ok('saved list uses plain words and UTC dates, not raw values', 'Delivery: ' in t and ' UTC' in t and 'not_' not in t and 'T10:' not in t)
+    # A short window, so the history really starts below the fold and has to be scrolled to.
+    pg.set_viewport_size({'width': 1100, 'height': 420})
+    pg.evaluate('window.scrollTo(0, 0)')
+    pg.locator('.saved-item').first.click()
+    pg.wait_for_selector('text=Every version of DEMO-SAVE checks out')
+    ok('clicking a saved receipt scrolls its history into view', in_view(pg, 0))
     t = pg.inner_text('main')
     ok('history shows both versions verified', 'Version 1' in t and 'Version 2' in t and t.lower().count('receipt verified') == 2 and t.lower().count('proof verified') == 2)
     pg.get_by_role('button', name='Show version 2').click()
     pg.wait_for_selector('text=SAVED, VERSION 2')
+    ok('showing a version scrolls the receipt into view', in_view(pg, 1))
+    pg.set_viewport_size({'width': 1100, 'height': 900})
     t = pg.inner_text('main')
     ok('version 2 detail shows promise and proof panel', 'Promise drift' in t or 'same against the original' in t)
     ok('proof panel shown', 'Download proof package' in t)
+    ok('saved receipt shows both verdict cards and the calculation', 'Delivery' in t and 'Outcome' in t and 'How it was calculated' in t)
+    amend = pg.inner_text('.amend-read')
+    ok('amendment shown with a plain field name and a readable date', 'Target: 80 to 75' in amend and 'Jul 5, 2026, 10:00 AM UTC' in amend and 'target.value' not in amend)
     pg.screenshot(path='s3_saved.png', full_page=True)
     # tamper with stored version 1 behind the app's back
     urllib.request.urlopen('http://localhost:8765/tamper').read()
