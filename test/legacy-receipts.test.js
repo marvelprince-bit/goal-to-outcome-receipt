@@ -122,3 +122,43 @@ describe('receipts saved by v9 to v16 (sealed, proof stored beside the version)'
     assert.equal((await store.getVersion(subject, 1)).proofCheck.ok, false);
   });
 });
+
+describe('engine upgrades never turn honest receipts red', () => {
+  it('a sealed receipt made by engine 0.3.0 checks out under the current engine, noted as not replayed', async () => {
+    const { store } = load('sealed-v16-storage.json');
+    const v = await store.getVersion(subject, 1);
+    assert.equal(v.proofCheck.ok, true, JSON.stringify(v.proofCheck));
+    assert.equal(v.proofCheck.olderEngine, true);
+    assert.equal(v.proofCheck.legacy, false, 'sealed records are not called legacy');
+    assert.match(v.proofCheck.notes.join(' '), /0\.3\.0.*cannot replay/);
+  });
+
+  it('a proof claiming an engine that never existed gets no allowance', async () => {
+    const { kv, store } = load('sealed-v16-storage.json');
+    kv.data.get('receipt:contract:LEGACY-1:v1:proof').engine = 'outcome-receipt-engine/9.9.9';
+    assert.equal((await store.getVersion(subject, 1)).proofCheck.ok, false);
+  });
+
+  it('the command-line verifier agrees with the app', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { writeFileSync, mkdtempSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'gtor-'));
+    const proof = JSON.parse(readFileSync(new URL('./fixtures/sealed-v16-storage.json', import.meta.url), 'utf8'))['receipt:contract:LEGACY-1:v1:proof'];
+    const run = (obj) => {
+      const f = join(dir, `p${Math.random()}.json`);
+      writeFileSync(f, JSON.stringify(obj));
+      try {
+        return { code: 0, out: execFileSync('node', [new URL('../tools/verify-receipt.mjs', import.meta.url).pathname, f], { encoding: 'utf8' }) };
+      } catch (e) {
+        return { code: e.status, out: e.stdout };
+      }
+    };
+    const good = run(proof);
+    assert.equal(good.code, 0);
+    assert.match(good.out, /DIGESTS VERIFIED, NOT RECOMPUTED/);
+    assert.equal(run({ ...proof, receipt: { ...proof.receipt, limitations: ['x'] } }).code, 1);
+    assert.equal(run({ ...proof, engine: 'outcome-receipt-engine/9.9.9' }).code, 1);
+  });
+});

@@ -156,3 +156,28 @@ describe('review 3, defect: changing the linked Jira work without changing the c
     assert.equal(again.created, false);
   });
 });
+
+describe('review 4, defect: "save again" did not restore links when the repair marker also failed', () => {
+  it('saving the same receipt again writes the missing links', async () => {
+    const kv = memoryKv();
+    const store = createReceiptStore(kv);
+    const rh = createReceiptHandlers({ preview, store, canViewIssues: async () => ({ ok: true, allowed: true }) });
+    await rh.saveReceipt(payload('OTHER', ['GTOR-54']));
+    await rh.getIssueReceipts({ issueKey: 'GTOR-54' }); // the one-time backfill has run
+    const realSet = kv.set;
+    kv.set = async (key, value) => {
+      if (key.startsWith('link:')) throw new Error('links and marker both fail');
+      return realSet(key, value);
+    };
+    const first = await rh.saveReceipt(payload('R-1', ['GTOR-51']));
+    kv.set = realSet;
+    assert.equal(first.ok, true);
+    assert.match(first.warnings.join(' '), /save it again/);
+    assert.deepEqual((await rh.getIssueReceipts({ issueKey: 'GTOR-51' })).receipts, [], 'missing before the second save');
+    const again = await rh.saveReceipt(payload('R-1', ['GTOR-51']));
+    assert.equal(again.ok, true);
+    assert.equal(again.created, false, 'no new version');
+    const panel = await rh.getIssueReceipts({ issueKey: 'GTOR-51' });
+    assert.deepEqual(panel.receipts.map((x) => x.contractId), ['R-1']);
+  });
+});

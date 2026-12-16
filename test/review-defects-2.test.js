@@ -124,3 +124,28 @@ describe('review 2: a record too large for Forge storage is refused before writi
     assert.equal([...kv.data.keys()].some((k) => k.startsWith('receipt:')), false);
   });
 });
+
+describe('saved receipts list', () => {
+  it('lists only receipts whose linked work the reader can see, newest first, with plain summaries', async () => {
+    const store = createReceiptStore(memoryKv());
+    let t = Date.UTC(2026, 11, 16, 9);
+    const writer = createReceiptHandlers({ preview, store, now: () => new Date((t += 60000)) });
+    await writer.saveReceipt(payload('OPEN-1', ['GTOR-51']));
+    await writer.saveReceipt(payload('SECRET-1', ['GTOR-52']));
+    await writer.saveReceipt(payload('OPEN-2', ['GTOR-53']));
+    const reader = createReceiptHandlers({ preview, store, canViewIssues: async (keys) => ({ ok: true, allowed: !keys.includes('GTOR-52') }) });
+    const r = await reader.listSavedReceipts();
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.receipts.map((x) => x.contractId), ['OPEN-2', 'OPEN-1']);
+    assert.doesNotMatch(JSON.stringify(r), /SECRET/);
+    assert.equal(r.receipts[0].verification.receiptVerified, true);
+    assert.equal(typeof r.receipts[0].verdictLabel.outcome, 'string');
+  });
+
+  it('a failed permission check hides everything rather than showing it', async () => {
+    const store = createReceiptStore(memoryKv());
+    await createReceiptHandlers({ preview, store }).saveReceipt(payload('OPEN-1', ['GTOR-51']));
+    const reader = createReceiptHandlers({ preview, store, canViewIssues: async () => { throw new Error('jira down'); } });
+    assert.deepEqual((await reader.listSavedReceipts()).receipts, []);
+  });
+});
