@@ -4,7 +4,25 @@ import { ContractError } from './errors.js';
 import { computeOutcome } from './outcome.js';
 import { buildHeadline, buildReceiptCore, canonicalJson } from './receipt.js';
 
-export const ENGINE_ID = 'outcome-receipt-engine/0.3.0';
+export const ENGINE_ID = 'outcome-receipt-engine/0.5.0';
+/**
+ * Engines that really produced receipts before this one. A proof made by one of them is checked against its own
+ * digests and reported as not replayable here; any other engine name is rejected. 0.4.0 changed only wording.
+ */
+export const PRIOR_ENGINE_IDS = Object.freeze(['outcome-receipt-engine/0.2.0', 'outcome-receipt-engine/0.3.0', 'outcome-receipt-engine/0.4.0']);
+
+const FIELD_WORD = {
+  'target.value': 'target',
+  direction: 'direction',
+  cadence: 'reporting cadence',
+  'baseline.start': 'baseline start',
+  'baseline.end': 'baseline end',
+  'baseline.value': 'baseline value',
+  'observation.start': 'observation start',
+  'observation.end': 'observation end',
+  minPoints: 'minimum data points',
+  maxMissingRatio: 'maximum missing ratio',
+};
 
 export const PROMISE_KIND = Object.freeze({
   PROSPECTIVE_UNAMENDED: 'prospective_unamended',
@@ -121,7 +139,7 @@ export function evaluateCommitments({ versions, series, asOf, dataRecordedAt = n
     );
   }
   for (const a of amendments) {
-    const what = a.changes.map((c) => `${c.path}: ${c.from} to ${c.to}`).join('; ') || 'no field values';
+    const what = a.changes.map((c) => `the ${FIELD_WORD[c.path] ?? c.path} from ${c.from} to ${c.to}`).join('; ') || 'no field values';
     limitations.push(`Version ${a.to} was approved on ${day(Date.parse(a.approvedAt))} and changed ${what}.`);
     if (a.afterDataRecorded === true) limitations.push(`Version ${a.to} was approved after this system had recorded the measurement data.`);
     if (a.afterDataRecorded === null) {
@@ -131,7 +149,7 @@ export function evaluateCommitments({ versions, series, asOf, dataRecordedAt = n
   }
   if (drift.differs) {
     limitations.push(
-      `On the same evidence the outcome against the original promise (version 1) is "${drift.originalStatus}", and against the current promise (version ${current.version}) it is "${drift.currentStatus}". The amendment changed the verdict.`,
+      `On the same evidence the outcome is ${OUTCOME_WORD[drift.originalStatus] ?? drift.originalStatus} against the original promise (version 1) and ${OUTCOME_WORD[drift.currentStatus] ?? drift.currentStatus} against the current promise (version ${current.version}). The amendment changed the verdict.`,
     );
   }
   if (amendments.length > 0) limitations.push('This receipt does not establish why the promise was amended. Amendments can be legitimate.');

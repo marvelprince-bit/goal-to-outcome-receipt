@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { parseISODate } from './dates.js';
 import { ContractError } from './errors.js';
 
@@ -55,6 +56,15 @@ export function computeDelivery({ issues, contractDate, asOf, excludedResolution
   else status = DELIVERY_STATUS.PARTIAL;
 
   const completionRatio = total === 0 ? null : done / total;
+  // The evidence itself, not only the counts: which issues, in which state. Swapping one done issue for another, or
+  // swapping which issue is done, leaves every count the same but is different evidence, so it must change the receipt.
+  const evidenceRows = (Array.isArray(issues) ? issues : [])
+    .map((i) => [String(i.key ?? ''), i.statusCategory ?? null, i.resolution ?? null, day(i.createdAt), day(i.dueDate)])
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const evidence = {
+    issueKeys: evidenceRows.map((r) => r[0]),
+    digest: createHash('sha256').update(JSON.stringify(evidenceRows)).digest('hex'),
+  };
   return {
     status,
     total,
@@ -64,6 +74,7 @@ export function computeDelivery({ issues, contractDate, asOf, excludedResolution
     addedAfterContract,
     overdueOpen,
     completionRatio,
+    evidence,
     steps: [
       {
         label: 'Delivery',
