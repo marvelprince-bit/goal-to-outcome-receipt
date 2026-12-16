@@ -226,7 +226,12 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, g
 
     /** Atlassian goals the issue (or its parent epic) contributes to, live from Teamwork Graph, as the user. */
     async getIssueGoals({ issueKey } = {}, context = {}) {
+      const started = Date.now();
       const r = await getIssueGoals({ fetchIssueRaw, requestGraph, cloudId: context?.cloudId, retryDelayMs: goalRetryDelayMs }, issueKey);
+      if (!r.ok) {
+        // Visible in `forge logs`. Codes and Atlassian's own message only: no user data, no tokens.
+        console.warn(`[goals] ${String(issueKey ?? '')} ${r.error?.code}: ${r.error?.message} (transient=${r.error?.transient === true}, ${Date.now() - started} ms)`);
+      }
       // Teamwork Graph's permission service is intermittently unavailable (Preview). When it is, show the goal this
       // same person was last shown for this issue, labelled with when it was confirmed. Cached per user, because goal
       // results are permission filtered per user; never shared between people.
