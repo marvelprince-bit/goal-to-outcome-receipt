@@ -1,6 +1,6 @@
 {
   "schema": "outcome-receipt-proof/1",
-  "engine": "outcome-receipt-engine/0.3.0",
+  "engine": "outcome-receipt-engine/0.5.0",
   "inputs": {
     "subject": {
       "type": "contract",
@@ -131,6 +131,14 @@
       "addedAfterContract": 0,
       "overdueOpen": 0,
       "completionRatio": 1,
+      "evidence": {
+        "issueKeys": [
+          "GTOR-51",
+          "GTOR-52",
+          "GTOR-53"
+        ],
+        "digest": "92c846dd63c53f21764c73d000edc986fa4601f47a29e143c23a4fcdf3dae635"
+      },
       "steps": [
         {
           "label": "Delivery",
@@ -204,15 +212,15 @@
     "limitations": [
       "Attribution not assessed. This receipt reports what was observed. It does not show that the linked work caused any change.",
       "Small sample: the verdict rests on 3 observation data points.",
-      "Version 2 was approved on 2026-07-05 and changed target.value: 80 to 70.",
+      "Version 2 was approved on 2026-07-05 and changed the target from 80 to 70.",
       "Version 2 was approved after this system had recorded the measurement data.",
       "Version 2 was approved after the original observation window closed.",
-      "On the same evidence the outcome against the original promise (version 1) is \"not_achieved\", and against the current promise (version 2) it is \"achieved\". The amendment changed the verdict.",
+      "On the same evidence the outcome is not achieved against the original promise (version 1) and achieved against the current promise (version 2). The amendment changed the verdict.",
       "This receipt does not establish why the promise was amended. Amendments can be legitimate.",
       "Approval times and the time the data was recorded are supplied as inputs. The digests show they were not changed afterwards. They do not prove the times are true."
     ],
     "attribution": "Attribution not assessed. This receipt reports what was observed. It does not show that the linked work caused any change.",
-    "generatedBy": "outcome-receipt-engine/0.3.0",
+    "generatedBy": "outcome-receipt-engine/0.5.0",
     "commitments": {
       "kind": "prospective_later_amended",
       "originalPrecommitted": true,
@@ -385,11 +393,11 @@
         "currentStatus": "achieved"
       }
     },
-    "fingerprint": "8d2f5ad4d43911239ec9b2594c2aba3961849fd0d53e8c28b93183b5b0a1acb7"
+    "fingerprint": "db2693488ab4df525b673d4f7e41b7efb225d172dd93ad175ce54d1fda72fa4d"
   },
   "digests": {
-    "input": "542624ba508a5b716ec6d58573eaa58f3364711e298aa9272f615a0f4365858f",
-    "result": "62299fbeb18f83ce829c86042904d20a3a536370d17d7e118fe81390386f8127",
-    "proof": "7f9da9a243d31cc95511383357d224b697422fded88d67d2bd755ebe8d75b603"
+    "input": "66c8cbc91ec13c76c4968b9bdcd4bb865349917e639c1982f6786c14f9351c27",
+    "result": "270238de910ca3e0252ca77ea1949033f81ceb7e320e883f4732868e9a5ffc74",
+    "proof": "9eb892417d6a2f65726200e95405992a9898f0887db4591a66081daf1ca7203e"
   }
 }
