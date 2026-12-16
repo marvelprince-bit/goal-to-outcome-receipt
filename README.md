@@ -1,0 +1,89 @@
+# Goal to Outcome Receipt
+
+**Shipping the work is not the same as moving the number.** Teams close every Jira ticket in an epic and call the goal done, or the metric moves and everyone claims credit. Goal to Outcome Receipt is a Forge app for Jira that writes down what must change before the work starts, then issues a tamper-evident receipt that reports two separate verdicts:
+
+1. **Delivery:** was the linked Jira work actually done? (completed, partly done, not completed)
+2. **Outcome:** was the target change observed in the data? (achieved, not achieved, insufficient evidence)
+
+It never says the work *caused* the outcome. Every receipt carries that caveat, and the Rovo agent refuses to claim causation even when asked.
+
+Built for Atlassian Codegeist 2026.
+
+## What it does
+
+| Part | What you see |
+| --- | --- |
+| **Outcome contract** | Before looking at results: the metric, direction, target, baseline window, observation window, cadence and minimum data. |
+| **Jira evidence** | Live read of the linked issues, as you (your Jira permissions apply). Load them by epic or JQL. Work closed as Won't Do or Duplicate is left out of the count, and work added after the contract date is flagged as added scope. |
+| **Outcome data** | A CSV of the metric. The app checks coverage per period (three readings in one month do not count as three months). |
+| **Receipt** | Both verdicts, the numbers behind them, and every limitation, in plain language. |
+| **Changed promises** | If the target is changed after the fact, the receipt reports the result against both the current and the original promise. Lowering the bar cannot hide a miss. |
+| **Issue panel** | "Outcome receipts" on any Jira issue, including receipts for an epic's child work, plus the Atlassian goal the work contributes to (Teamwork Graph). |
+| **Rovo agent** | "Outcome Receipt Agent" answers "did the onboarding work move retention?" from verified receipts only, and writes honest leadership summaries. |
+
+## Why the receipts can be trusted
+
+Each saved version is recomputed on the backend from live Jira data (the browser never sends a receipt) and stored with:
+
+- a **seal** over every field, so an edited record is caught;
+- a **proof package** with the exact inputs, so anyone can replay the calculation and compare;
+- a **chain**: each proof names the previous version's proof, so a removed or reordered version is caught.
+
+Every stored record is re-checked each time it is read. Someone who cannot see all of a receipt's linked Jira work can neither read it nor add a version to it. Details, failure handling and what is not proven: [docs/STORAGE_AND_INTEGRITY.md](docs/STORAGE_AND_INTEGRITY.md).
+
+You can verify a downloaded proof without the app:
+
+```
+node tools/verify-receipt.mjs demo/proofs/amended-demo-proof.json
+```
+
+## Atlassian platform used
+
+- **Forge** (Node.js 24 runtime), Custom UI
+- **Jira modules:** global page, Apps menu page, issue panel
+- **Rovo:** agent with three read only actions
+- **Teamwork Graph** (Preview): `jiraWorkItemGoals`, read as the user
+- **Forge storage** (KVS) with create-only writes
+- **Jira REST API v3**, including enhanced JQL search, always as the user
+
+Scopes: `read:jira-work`, `storage:app`, `read:graph:issue:jira`, `read:graph:goal:atlassian`. All read only except the app's own storage.
+
+## Run it
+
+```
+# Calculation engine and resolver tests (no dependencies)
+npm test
+
+# Forge app
+cd forge-app
+npm install
+npm --prefix static/frontend install
+npm run build:ui
+forge register        # replaces the placeholder app id in manifest.yml
+forge deploy
+forge install --site <your-site>.atlassian.net --product jira
+```
+
+Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receipts" from the issue's apps button.
+
+## Tests
+
+253 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser.
+
+## Not built, and not claimed
+
+- Publishing a receipt to Confluence.
+- Starting from an Atlassian goal and finding its work (today the app goes from work to goal).
+- Teamwork Graph is a Preview service and was intermittent on our site; when it is down, the panel shows the goal you were last shown, labelled with when it was confirmed.
+- Demo numbers in `demo/` are invented for the demonstration.
+
+## Repository layout
+
+```
+src/engine/      calculation engine (pure functions, no dependencies)
+forge-app/       the Forge app: manifest, resolvers, storage, Rovo actions, Custom UI
+test/            tests and fixtures
+demo/            demo scenarios, CSV files and a sample proof
+docs/            storage and integrity design
+tools/           proof verifier, fixture and demo generators, UI harness
+```
