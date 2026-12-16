@@ -147,3 +147,11 @@ describe('agent manifest and prompt', () => {
     assert.ok(/name: Outcome Receipt Agent/.test(m) && 'Outcome Receipt Agent'.length <= 30);
   });
 });
+
+describe('verdict labels for people', () => {
+  it('summaries carry plain words for each verdict, so the agent never shows raw values', async () => {
+    const { summarizeReceipt } = await import('../forge-app/src/rovo/actions.js');
+    const s = summarizeReceipt({ subject: { id: 'X' }, version: 1, verdict: { delivery: 'not_completed', outcome: 'insufficient_evidence' }, delivery: {}, outcome: {} }, { ok: true, problems: [] }, { ok: true, problems: [] }, true);
+    assert.deepEqual(s.verdictLabel, { delivery: 'Not completed', outcome: 'Insufficient evidence' });
+  });
+});
