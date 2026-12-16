@@ -229,6 +229,26 @@ export function createReceiptStore(kv) {
     return warnings;
   }
 
+  /**
+   * Writes only the issue links that are absent, so a repeated save makes no writes when nothing is missing. When it
+   * wrote any and all succeeded, any repair marker for the version is no longer needed.
+   */
+  async function writeMissingLinks(subject, version, proof, nowIso) {
+    const warnings = [];
+    let wrote = 0;
+    for (const key of linkedOf(proof ? [proof] : []).keys) {
+      try {
+        if ((await kv.get(linkKey(key, subject))) !== undefined) continue;
+        await kv.set(linkKey(key, subject), { contractId: subject.id, version, updatedAt: nowIso });
+        wrote += 1;
+      } catch {
+        warnings.push(`The link from ${key} to this receipt could not be written.`);
+      }
+    }
+    if (wrote > 0 && warnings.length === 0) await clearPending(subject, version);
+    return warnings;
+  }
+
   async function clearPending(subject, n) {
     if (typeof kv.delete !== 'function') return;
     try {
@@ -279,8 +299,14 @@ export function createReceiptStore(kv) {
         const cur = await resolveLatest(s.subject);
         if (!cur.ok) return cur;
         const { receipt, created } = nextReceiptVersion(cur.latest ? [cur.latest] : [], core, nowIso);
-        // Nothing new: report the proof that is actually stored, which may come from a save that landed first.
-        if (!created) return { ok: true, receipt: cur.latest, created: false, proofDigest: cur.latestProof?.digests?.proof ?? null };
+        // Nothing new: report the proof that is actually stored, which may come from a save that landed first. Also
+        // re-write the stored version's issue links (idempotent), so saving again repairs links an earlier save could
+        // not write, even when its repair marker failed too.
+        if (!created) {
+          const relink = await writeMissingLinks(s.subject, cur.latest.version, cur.latestProof, nowIso);
+          const same = { ok: true, receipt: cur.latest, created: false, proofDigest: cur.latestProof?.digests?.proof ?? null };
+          return relink.length ? { ...same, warnings: relink } : same;
+        }
         // The new proof must name the proof of the version it follows. If another save landed in between, the
         // predecessor is stale and the chain would break, so the caller recomputes and retries instead.
         if (proof) {
