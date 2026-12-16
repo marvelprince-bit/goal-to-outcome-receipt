@@ -12,6 +12,12 @@ import { checkAccess } from '../resolvers/access.js';
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
 
+const VERDICT_LABEL = {
+  completed: 'Completed', partial: 'Partly done', not_completed: 'Not completed', no_linked_work: 'No linked work',
+  achieved: 'Achieved', not_achieved: 'Not achieved', insufficient_evidence: 'Insufficient evidence',
+};
+const labelOf = (v) => VERDICT_LABEL[v] ?? (v == null ? null : String(v));
+
 const RULES = [
   'Report the delivery verdict and the outcome verdict separately, using the exact values given.',
   'Never say or imply that the linked work caused the outcome. Attribution was not assessed.',
@@ -50,6 +56,8 @@ export function summarizeReceipt(r, integrity, proof, allVerified) {
     savedAt: r.createdAt ?? null,
     headline: r.headline,
     verdict: { delivery: r.verdict?.delivery, outcome: r.verdict?.outcome },
+    // The words to show people; the raw values above are for matching only.
+    verdictLabel: { delivery: labelOf(r.verdict?.delivery), outcome: labelOf(r.verdict?.outcome) },
     verification: {
       receiptVerified: integrity?.ok === true,
       proofVerified: proof?.ok === true,
