@@ -10,6 +10,7 @@
  */
 
 import { ContractError } from './errors.js';
+import { promiseViews } from './versions.js';
 
 export const CLAIM_VERDICT = Object.freeze({
   VERIFIED: 'verified',
@@ -67,8 +68,11 @@ function judgeDelivery(receipt) {
   return { verdict: V.UNKNOWN, evidence: 'No Jira work is linked to this contract, so delivery cannot be judged.' };
 }
 
-function judgeImproved(receipt) {
-  const o = receipt.outcome ?? {};
+function judgeImproved(receipt, basis = TARGET_BASIS.ORIGINAL) {
+  // Movement is read from the same contract version the target is judged against, so its baseline and window match.
+  const views = promiseViews(receipt);
+  const o = (basis === TARGET_BASIS.CURRENT ? views.current : views.original).outcome ?? {};
+  const scope = views.amended ? (basis === TARGET_BASIS.CURRENT ? ' (measured as the current promise defines it)' : ' (measured as the original promise defines it)') : '';
   const base = num(o.baseline?.value);
   const mean = num(o.observation?.mean);
   const dir = o.direction;
@@ -78,32 +82,30 @@ function judgeImproved(receipt) {
   const moved = dir === 'increase' ? mean - base : base - mean;
   const trend = o.preexistingTrend?.flagged === true ? ' A trend that began before the work was flagged, so this movement may not be new.' : '';
   const move = `from ${show(base)} to ${show(mean)}`;
-  if (moved > 0) return { verdict: V.VERIFIED, move, evidence: `The measure moved ${move}, in the intended direction.${trend}` };
-  return { verdict: V.CONTRADICTED, move, evidence: `The measure went ${move}, which is not in the intended direction.` };
+  if (moved > 0) return { verdict: V.VERIFIED, move, evidence: `The measure moved ${move}, in the intended direction${scope}.${trend}` };
+  return { verdict: V.CONTRADICTED, move, evidence: `The measure went ${move}, which is not in the intended direction${scope}.` };
 }
 
 function judgeTarget(receipt, basis) {
-  const o = receipt.outcome ?? {};
-  const c = receipt.commitments ?? null;
-  const drift = c?.drift ?? null;
-  const currentStatus = drift?.currentStatus ?? o.status;
-  const originalStatus = drift?.originalStatus ?? o.status;
-  const amended = Boolean(c && Array.isArray(c.amendments) && c.amendments.length > 0);
-  const originalTarget = targetValue(c?.versions?.[0]?.contract?.target) ?? targetValue(o.target);
-  const currentTarget = targetValue(o.target);
-  const mean = num(o.observation?.mean);
-  const against = (status, t) => `${WORD[status] ?? status}${t === null ? '' : ` (target ${show(t)}, observed ${show(mean)})`}`;
+  const views = promiseViews(receipt);
+  const amended = views.amended;
+  const currentStatus = views.current.outcome.status;
+  const originalStatus = views.original.outcome.status;
+  const originalTarget = views.original.target;
+  const currentTarget = views.current.target;
+  // Each promise is shown with the measurement that was calculated for that same promise.
+  const against = (status, t, outcome) => `${WORD[status] ?? status}${t === null ? '' : ` (target ${show(t)}, observed ${show(num(outcome?.observation?.mean))})`}`;
 
   // An unstated basis is judged against the original promise: it is the stricter reading and the one a reader assumes.
   const useCurrent = basis === TARGET_BASIS.CURRENT;
   const status = useCurrent ? currentStatus : originalStatus;
   let evidence = useCurrent
-    ? `Against the current promise the target was ${against(currentStatus, currentTarget)}.`
-    : `Against the original promise the target was ${against(originalStatus, originalTarget)}.`;
+    ? `Against the current promise the target was ${against(currentStatus, currentTarget, views.current.outcome)}.`
+    : `Against the original promise the target was ${against(originalStatus, originalTarget, views.original.outcome)}.`;
   if (amended) {
     evidence += useCurrent
-      ? ` The promise was amended; against the original it was ${against(originalStatus, originalTarget)}.`
-      : ` The promise was later amended; against the current promise it is ${against(currentStatus, currentTarget)}.`;
+      ? ` The promise was amended; against the original it was ${against(originalStatus, originalTarget, views.original.outcome)}.`
+      : ` The promise was later amended; against the current promise it is ${against(currentStatus, currentTarget, views.current.outcome)}.`;
   }
   if (status === 'achieved') return { verdict: V.VERIFIED, evidence, amended };
   if (status === 'not_achieved') return { verdict: V.CONTRADICTED, evidence, amended };
@@ -118,7 +120,7 @@ function supportedStatement(receipt, rows) {
   if (by.workCompleted.verdict !== V.UNKNOWN) {
     parts.push(by.workCompleted.verdict === V.VERIFIED ? `The linked work was completed (${d.done} of ${d.total} issues done).` : `The linked work was not fully completed (${d.done} of ${d.total} issues done).`);
   }
-  const imp = judgeImproved(receipt);
+  const imp = judgeImproved(receipt, TARGET_BASIS.ORIGINAL);
   if (imp.verdict !== V.UNKNOWN) parts.push(imp.verdict === V.VERIFIED ? `The measure moved ${imp.move}, in the intended direction.` : `The measure went ${imp.move}, not in the intended direction.`);
   const tgt = judgeTarget(receipt, TARGET_BASIS.ORIGINAL);
   if (tgt.verdict !== V.UNKNOWN) parts.push(tgt.verdict === V.VERIFIED ? 'The original target was achieved.' : 'The original target was not achieved.');
@@ -146,7 +148,7 @@ export function evaluateClaim({ receipt, claim: claimInput, receiptVerified }) {
   }
   const judged = {
     workCompleted: judgeDelivery(receipt),
-    outcomeImproved: judgeImproved(receipt),
+    outcomeImproved: judgeImproved(receipt, claim.targetBasis),
     targetAchieved: judgeTarget(receipt, claim.targetBasis),
     causedByWork: { verdict: V.UNKNOWN, evidence: CAUSATION_NOTE },
   };

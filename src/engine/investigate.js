@@ -8,6 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './receipt.js';
+import { promiseViews } from './versions.js';
 
 export const INVESTIGATION_SCHEMA = 'outcome-investigation/1';
 export const FINDING_KIND = Object.freeze({ FACT: 'verified_fact', GAP: 'evidence_gap', CAUTION: 'caution' });
@@ -29,12 +30,18 @@ export function investigateReceipt({ receipt, receiptVerified }) {
   const findings = [];
   const add = (id, kind, title, detail) => findings.push({ id, kind, title, detail });
 
-  const base = num(o.baseline?.value);
-  const mean = num(o.observation?.mean);
-  const dir = o.direction;
-  const currentTarget = targetValue(o.target);
-  const originalTarget = targetValue(c?.versions?.[0]?.contract?.target) ?? currentTarget;
-  const amended = Boolean(c && c.amendments?.length > 0);
+  // The original promise is judged with the measurement calculated for the original contract version (its own baseline,
+  // window and verdict), never by pairing the original target with the current version's numbers.
+  const views = promiseViews(receipt);
+  const oo = views.original.outcome ?? {};
+  const base = num(oo.baseline?.value);
+  const mean = num(oo.observation?.mean);
+  const dir = oo.direction ?? o.direction;
+  const currentTarget = views.current.target;
+  const originalTarget = views.original.target;
+  const originalStatus = oo.status;
+  const currentMean = num(o.observation?.mean);
+  const amended = views.amended;
 
   // Verified facts
   if (d.status === 'completed') add('delivery', FINDING_KIND.FACT, 'Linked work is complete', `${d.done} of ${d.total} counted issues are done.`);
@@ -56,7 +63,7 @@ export function investigateReceipt({ receipt, receiptVerified }) {
       moved,
       required,
       shortfallAgainstOriginal: Math.max(shortfall, 0),
-      shortfallAgainstCurrent: Math.max(r2(sign * (currentTarget - mean)), 0),
+      shortfallAgainstCurrent: currentMean === null ? null : Math.max(r2(sign * (currentTarget - currentMean)), 0),
       shareOfRequiredMovement: required > 0 ? r2((moved / required) * 100) : null,
     };
     add(
@@ -66,7 +73,7 @@ export function investigateReceipt({ receipt, receiptVerified }) {
       `It went from ${gap.baseline} to ${gap.observed} (a change of ${moved}). The original target was ${gap.originalTarget}, so the remaining gap to it is ${gap.shortfallAgainstOriginal}.`,
     );
     if (amended) {
-      add('amendment', FINDING_KIND.FACT, 'The promise was changed after it was made', `The target moved from ${gap.originalTarget} to ${gap.currentTarget}. Against the original it is ${o.status === 'achieved' && gap.shortfallAgainstOriginal === 0 ? 'achieved' : 'not achieved'}; against the current promise the result is ${o.status === 'achieved' ? 'achieved' : 'not achieved'}.`);
+      add('amendment', FINDING_KIND.FACT, 'The promise was changed after it was made', `The target moved from ${gap.originalTarget} to ${gap.currentTarget}. Against the original it is ${originalStatus === 'achieved' ? 'achieved' : originalStatus === 'not_achieved' ? 'not achieved' : 'not yet judgeable'}; against the current promise the result is ${o.status === 'achieved' ? 'achieved' : o.status === 'not_achieved' ? 'not achieved' : 'not yet judgeable'}.`);
     }
   } else {
     add('measure', FINDING_KIND.GAP, 'Not enough measurement data', 'There is not enough data to judge how far the measure moved.');
@@ -97,24 +104,35 @@ export function investigateReceipt({ receipt, receiptVerified }) {
     else if (a.afterDataRecorded === null) add(`unknown-time-${a.to}`, FINDING_KIND.GAP, `Unknown whether version ${a.to} preceded the data`, 'The time the data was first recorded was not given.');
   }
 
-  // Recovery arithmetic, only when it is well defined: one reading per period and an open window.
+  // Recovery arithmetic, only when it is well defined: one reading per period and an open window. It is worked against
+  // the original promise when that was missed, otherwise against the current promise when that is the one still missed.
   let recovery = null;
-  const e = num(obs.expected);
-  const p = num(obs.points);
-  if (gap && o.status === 'not_achieved' && e !== null && p !== null && obs.periodsCovered === p && p < e && p > 0) {
-    const required = (originalTarget * e - mean * p) / (e - p);
-    recovery = {
-      kind: 'remaining_periods',
-      periodsRemaining: e - p,
-      requiredAverageInRemainingPeriods: r2(required),
-      explanation: `To reach ${gap.originalTarget} on average across all ${e} periods, the remaining ${e - p} would need to average ${r2(required)}.`,
-    };
-  } else if (gap && o.status === 'not_achieved') {
-    recovery = {
-      kind: 'next_window',
-      requiredAverage: gap.originalTarget,
-      explanation: `The observation window is complete. A new window would need to average at least ${gap.originalTarget} to meet the original target, ${gap.shortfallAgainstOriginal} above the last result.`,
-    };
+  const rv = originalStatus === 'not_achieved' ? { v: views.original, word: 'original' } : amended && o.status === 'not_achieved' ? { v: views.current, word: 'current' } : null;
+  if (gap && rv) {
+    const ro = rv.v.outcome ?? {};
+    const robs = ro.observation ?? {};
+    const rmean = num(robs.mean);
+    const rtarget = rv.v.target;
+    const e = num(robs.expected);
+    const p = num(robs.points);
+    if (rmean !== null && rtarget !== null && e !== null && p !== null && robs.periodsCovered === p && p < e && p > 0) {
+      const required = (rtarget * e - rmean * p) / (e - p);
+      recovery = {
+        kind: 'remaining_periods',
+        basis: rv.word,
+        periodsRemaining: e - p,
+        requiredAverageInRemainingPeriods: r2(required),
+        explanation: `To reach ${r2(rtarget)} on average across all ${e} periods, the remaining ${e - p} would need to average ${r2(required)}.`,
+      };
+    } else if (rmean !== null && rtarget !== null) {
+      const sign = (ro.direction ?? dir) === 'decrease' ? -1 : 1;
+      recovery = {
+        kind: 'next_window',
+        basis: rv.word,
+        requiredAverage: r2(rtarget),
+        explanation: `The observation window is complete. A new window would need to average ${sign < 0 ? 'at most' : 'at least'} ${r2(rtarget)} to meet the ${rv.word} target, ${Math.max(r2(sign * (rtarget - rmean)), 0)} ${sign < 0 ? 'below' : 'above'} the last result.`,
+      };
+    }
   }
 
   // Review actions: each one rests on named findings. None is a cause.
