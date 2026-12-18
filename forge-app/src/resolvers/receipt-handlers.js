@@ -35,7 +35,7 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
         const existing = await store.history(subject);
         if (!existing.ok && existing.error?.code !== 'SUBJECT_INVALID') return existing;
         if (existing.ok && existing.receipts.length > 0) {
-          const gate = await checkAccess(canViewIssues, existing.linked);
+          const gate = await checkAccess(canViewIssues, existing.linked, existing.sources);
           if (!gate.ok) {
             return gate.error.code === 'NOT_PERMITTED'
               ? fail('NOT_PERMITTED', 'You cannot add a version to this receipt because you cannot see all of the Jira work it already links to.')
@@ -49,19 +49,14 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
         if (prev.version !== checkedVersion) continue;
         const r = await preview({ ...payload, previousProofDigest: prev.digest });
         if (!r.ok) return r;
-        const saved = await store.append(r.receipt, now().toISOString(), r.proof ?? null);
+        const source = r.dataSource ? { ...r.dataSource, datasetHash: r.receipt?.dataset?.hash ?? null } : null;
+        const saved = await store.append(r.receipt, now().toISOString(), r.proof ?? null, source);
         if (!saved.ok && saved.error?.retryable && attempt < 2) continue;
         if (!saved.ok) return saved;
-        // Remember where pulled data came from, beside the new version. A failure here never undoes the save.
-        let sourceWarning = [];
-        if (saved.created && r.dataSource && typeof store.putDataSource === 'function') {
-          const put = await store.putDataSource(subject, saved.receipt.version, { ...r.dataSource, datasetHash: r.receipt?.dataset?.hash ?? null }, now().toISOString());
-          if (!put.ok) sourceWarning = ['The receipt is saved, but the note of where its data came from could not be stored.'];
-        }
         // The digest of the proof actually stored. When nothing new was stored, that is the existing version's proof,
         // which may come from a save that landed after this one started.
         const proofDigest = saved.proofDigest ?? (saved.created ? r.proof?.digests?.proof ?? null : null);
-        return { ok: true, created: saved.created, receipt: saved.receipt, proofDigest, warnings: [...(r.warnings ?? []), ...(saved.warnings ?? []), ...sourceWarning] };
+        return { ok: true, created: saved.created, receipt: saved.receipt, proofDigest, warnings: [...(r.warnings ?? []), ...(saved.warnings ?? [])] };
       }
       return fail('VERSION_CONFLICT', 'Other saves kept landing first. Try again.');
     },
@@ -77,7 +72,7 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
       for (const s of list.subjects.slice(0, 30)) {
         const h = await store.history({ type: 'contract', id: s.id });
         if (!h.ok || h.receipts.length === 0) continue;
-        if (!(await checkAccess(canViewIssues, h.linked)).ok) continue;
+        if (!(await checkAccess(canViewIssues, h.linked, h.sources)).ok) continue;
         const latest = h.receipts[h.receipts.length - 1];
         receipts.push({
           versions: h.receipts.length,
@@ -96,7 +91,7 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
       if (typeof subjectId !== 'string' || subjectId.trim() === '') return fail('SUBJECT_MISSING', 'Enter the contract id to look up.');
       const h = await store.history(subjectOf(subjectId));
       if (!h.ok || h.receipts.length === 0) return h;
-      const gate = await checkAccess(canViewIssues, h.linked);
+      const gate = await checkAccess(canViewIssues, h.linked, h.sources);
       if (!gate.ok) return gate;
       if (!seals) return h;
       const witness = await seals.witness({ receipt: h.receipts[h.receipts.length - 1], firstSavedAt: h.receipts[0]?.createdAt });
@@ -132,7 +127,7 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
       for (const id of ids.slice(0, 20)) {
         const h = await store.history({ type: 'contract', id });
         if (!h.ok || h.receipts.length === 0) continue;
-        if (!(await checkAccess(canViewIssues, h.linked)).ok) continue;
+        if (!(await checkAccess(canViewIssues, h.linked, h.sources)).ok) continue;
         const latest = h.receipts[h.receipts.length - 1];
         receipts.push({
           versions: h.receipts.length,
@@ -164,7 +159,7 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
       const h = await store.history(subjectOf(subjectId));
       if (!h.ok) return h;
       if (h.receipts.length === 0) return fail('NOT_FOUND', `Version ${version} does not exist.`);
-      const gate = await checkAccess(canViewIssues, h.linked);
+      const gate = await checkAccess(canViewIssues, h.linked, h.sources);
       if (!gate.ok) return gate;
       const v = await store.getVersion(subjectOf(subjectId), version);
       if (!v.ok || typeof store.getDataSource !== 'function') return v;

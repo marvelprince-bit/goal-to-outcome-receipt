@@ -84,7 +84,7 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
       for (const s of list.subjects.slice(0, 30)) {
         const h = await store.history({ type: 'contract', id: s.id });
         if (!h.ok || h.receipts.length === 0) continue;
-        if (!(await checkAccess(canViewIssues, h.linked)).ok) continue;
+        if (!(await checkAccess(canViewIssues, h.linked, h.sources)).ok) continue;
         const latest = h.receipts[h.receipts.length - 1].version;
         const inv = await decisions.listInvestigations(s.id, 5);
         const rec = inv.ok ? inv.records.find((r) => r.version === latest) : null;

@@ -74,6 +74,7 @@ async function pullMetricSeries({ searchPageRaw, metricSource, asOf }) {
       bucket: s.bucket,
       from: s.from,
       to: s.to,
+      asOf,
       issuesMatched: built.issuesMatched,
       issuesCounted: built.issuesCounted,
       periods: built.rows.length,
