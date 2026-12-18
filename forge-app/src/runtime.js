@@ -1,3 +1,4 @@
+import { createMetricSourceCheck } from './metric-access.js';
 import api, { route } from '@forge/api';
 import { generateHypotheses } from './hypotheses.js';
 import { createHandlers } from './resolvers/handlers.js';
@@ -56,6 +57,8 @@ export const requestGraph = (query, variables) => api.asUser().requestTeamworkGr
 const kv = createForgeKv();
 export const store = createReceiptStore(kv);
 export const base = createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw, requestGraph, goalCache: kv });
+// Receipts whose data was counted from a Jira query are shown only to readers who can reproduce those counts.
+canViewIssues.metricSources = createMetricSourceCheck((p) => base.pullMetric(p));
 // Untested hypotheses from the Forge LLM, fenced and cached by hypotheses.js. Any failure falls back to nothing.
 // The package is loaded on first use: it needs the Forge runtime, and a problem with it must never affect anything else.
 const llm = async (prompt) => (await import('@forge/llm')).chat(prompt);

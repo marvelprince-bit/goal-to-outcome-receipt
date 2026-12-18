@@ -15,7 +15,7 @@ export async function loadLatestVerified({ store, canViewIssues, contractId }) {
   const h = await store.history({ type: 'contract', id });
   if (!h.ok) return h;
   if (h.receipts.length === 0) return fail('NOT_FOUND', `No receipt has been saved for contract ${id}.`);
-  const gate = await checkAccess(canViewIssues, h.linked);
+  const gate = await checkAccess(canViewIssues, h.linked, h.sources);
   if (!gate.ok) return gate;
   const latest = h.receipts[h.receipts.length - 1].version;
   const receipt = h.receipts.find((x) => x.version === latest);
