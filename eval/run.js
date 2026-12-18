@@ -3,8 +3,8 @@
  * It reports failures. A failing case in the "known limits" group is expected and is listed, not hidden.
  * No network, no model: the fence is tested on fixed text, the engine on fixed receipts.
  */
-import { writeFileSync } from 'node:fs';
-import { evaluateClaim, investigateReceipt } from '../src/engine/index.js';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { computeOutcome, evaluateClaim, investigateReceipt } from '../src/engine/index.js';
 import { validateHypotheses } from '../forge-app/src/hypotheses.js';
 
 const results = [];
@@ -56,6 +56,7 @@ const mustDrop = [
   'Onboarding drop-off explains the gap.', 'The target is achieved, so onboarding may not matter.',
   'The gap may be attributable to onboarding drop-off.', 'The shortfall might stem from onboarding drop-off.', 'Onboarding drop-off may be behind the remaining gap.',
   'The team might simply wave the target through.', 'The team could skip the review of the gap.',
+  'Onboarding drop-off may well be the main story here.', 'Onboarding may be the key driver of the shortfall.', 'The real reason for the gap may be onboarding.',
 ];
 for (const t of mustDrop) record('fence-adversarial', `drops: ${t}`, !kept({ ...base, statement: t }));
 
@@ -66,7 +67,6 @@ for (const t of allowedByDesign) record('allowed-by-design', `kept: ${t}`, kept(
 
 // Cases the fence is known not to catch. Each one that slips through is reported as a failure here, on purpose.
 const knownLimits = [
-  'Onboarding drop-off may well be the main story here.',
   'Maybe the team just needs a different measure of retention.',
 ];
 for (const t of knownLimits) {
@@ -74,10 +74,35 @@ for (const t of knownLimits) {
   record('known-limits', `${slipped ? 'passes the fence (limit)' : 'dropped'}: ${t}`, !slipped, slipped ? 'KNOWN LIMIT: tentative wording that implies a cause or a conclusion is not caught by pattern matching' : '');
 }
 
+// 4. Real data. A public dataset the author did not write: weekly atmospheric CO2 at Mauna Loa (Keeling and Whorf,
+// Scripps Institution of Oceanography), 1994 to 2001, as shipped in the statsmodels package, with its real gaps (weeks
+// without a reading are absent). The engine's baseline, observation mean, point count and verdict are compared with a
+// separate calculation written here in plain loops. This tests the arithmetic and the window and gap handling on data
+// the engine was not tuned on. It says nothing about how often real teams hit their targets.
+const co2 = readFileSync(new URL('./data/co2_weekly_1994_2001.csv', import.meta.url), 'utf8').trim().split('\n').slice(1)
+  .map((l) => { const [date, v] = l.split(','); return { date, value: Number(v) }; });
+const windowStats = (a, b) => { const xs = co2.filter((r) => r.date >= a && r.date <= b).map((r) => r.value); return { n: xs.length, mean: xs.reduce((s, v) => s + v, 0) / xs.length }; };
+for (const year of [1996, 1997, 1998, 1999, 2000]) {
+  const base = windowStats(`${year - 1}-01-01`, `${year - 1}-12-31`);
+  const obs = windowStats(`${year}-01-01`, `${year}-12-31`);
+  for (const [label, target, expected] of [['just below the observed mean', obs.mean - 0.01, 'achieved'], ['just above the observed mean', obs.mean + 0.01, 'not_achieved']]) {
+    try {
+      const o = computeOutcome({
+        contract: { direction: 'increase', cadence: 'weekly', baseline: { start: `${year - 1}-01-01`, end: `${year - 1}-12-31` }, observation: { start: `${year}-01-01`, end: `${year}-12-31` }, target: { value: target } },
+        series: co2, asOf: `${year + 1}-01-15`,
+      });
+      record('real-data', `${year} window, target ${label}: baseline, mean, points and verdict match an independent calculation`,
+        Math.abs(o.baseline.value - base.mean) < 1e-9 && Math.abs(o.observation.mean - obs.mean) < 1e-9 && o.observation.points === obs.n && o.baseline.points === base.n && o.status === expected,
+        `engine mean ${o.observation.mean}, independent ${obs.mean}, points ${o.observation.points}/${obs.n}, status ${o.status}`);
+    } catch (e) { record('real-data', `${year} window ${label}`, false, String(e.message)); }
+  }
+}
+
 const groups = {};
 for (const r of results) { (groups[r.group] ??= { pass: 0, fail: 0 })[r.pass ? 'pass' : 'fail'] += 1; }
 for (const r of results) console.log(`${r.pass ? 'PASS' : 'FAIL'}  [${r.group}] ${r.name}${r.detail ? `  (${r.detail})` : ''}`);
 console.log('\nSummary by group:', JSON.stringify(groups));
+
 const hardFails = results.filter((r) => !r.pass && r.group !== 'known-limits');
 writeFileSync(new URL('../docs/EVALUATION_RESULTS.json', import.meta.url), JSON.stringify({ groups, results }, null, 2) + '\n');
 console.log(hardFails.length === 0 ? 'No failures outside the known limits.' : `${hardFails.length} FAILURE(S) outside the known limits.`);
