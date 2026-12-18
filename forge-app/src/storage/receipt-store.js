@@ -166,6 +166,41 @@ export function linkedOf(proofs) {
   return { keys: [...keys].sort(), complete };
 }
 
+
+/**
+ * The promise a receipt judges, as the list of contract versions it states. An unamended receipt states one version
+ * (its own contract, with no recorded approval time); an amended one states every version with its approval time.
+ */
+function promiseOf(receipt) {
+  const v = receipt?.commitments?.versions;
+  if (Array.isArray(v) && v.length > 0) return v.map((x) => ({ approvedAt: x?.approvedAt ?? null, contract: x?.contract ?? null }));
+  return [{ approvedAt: null, contract: receipt?.contract ?? null }];
+}
+
+/**
+ * Append only promises. A new version of a receipt may add later contract versions (amendments) but may never change,
+ * drop or reorder the ones the saved receipt already states, least of all the original one. Without this a later save
+ * could simply present a different target as if it had always been the promise, with no amendment recorded.
+ * Returns null when the new receipt continues the old one, otherwise a message.
+ */
+export function promiseBreak(previous, next) {
+  if (!previous) return null;
+  const was = promiseOf(previous);
+  const now = promiseOf(next);
+  if (now.length < was.length) return `The saved receipt records ${was.length} contract version${was.length === 1 ? '' : 's'}; this save states only ${now.length}. An amendment cannot be removed.`;
+  for (let i = 0; i < was.length; i += 1) {
+    if (canonicalJson(was[i].contract) !== canonicalJson(now[i].contract)) {
+      return i === 0
+        ? 'This save changes the original promise. The original contract of a saved receipt cannot be replaced: keep it as version 1 and add the new contract as a later version, so the change is recorded as an amendment.'
+        : `This save changes contract version ${i + 1}, which the saved receipt already records. Earlier versions cannot be edited; add a new later version instead.`;
+    }
+    if (was[i].approvedAt !== null && now[i].approvedAt !== null && was[i].approvedAt !== now[i].approvedAt) {
+      return `This save changes when contract version ${i + 1} was approved. Recorded approval times cannot be edited.`;
+    }
+  }
+  return null;
+}
+
 export function createReceiptStore(kv) {
   /** A version's proof: embedded in the record, or (legacy) stored beside it. */
   async function proofFor(subject, n, record) {
@@ -301,6 +336,8 @@ export function createReceiptStore(kv) {
       try {
         const cur = await resolveLatest(s.subject);
         if (!cur.ok) return cur;
+        const broken = promiseBreak(cur.latest, core);
+        if (broken) return fail('PROMISE_CHANGED', broken);
         const { receipt, created } = nextReceiptVersion(cur.latest ? [cur.latest] : [], core, nowIso);
         // Nothing new: report the proof that is actually stored, which may come from a save that landed first. Also
         // re-write the stored version's issue links (idempotent), so saving again repairs links an earlier save could
@@ -308,7 +345,16 @@ export function createReceiptStore(kv) {
         if (!created) {
           const relink = await writeMissingLinks(s.subject, cur.latest.version, cur.latestProof, nowIso);
           const same = { ok: true, receipt: cur.latest, created: false, proofDigest: cur.latestProof?.digests?.proof ?? null };
-          return relink.length ? { ...same, warnings: relink } : same;
+          // The numbers are identical, so no new version is made. If the data source differs from the one sealed in the stored
+          // version, say so: the saved version keeps its original source and the new one is not recorded.
+          const sealedSource = cur.latest.dataSource ?? null;
+          const note = [];
+          if (source && typeof source === 'object') {
+            const q = (x) => JSON.stringify([x?.jql, x?.dateField, x?.bucket, x?.from, x?.to]);
+            if (!sealedSource || q(sealedSource) !== q(source)) note.push('The data source differs from the one recorded in the saved version. The counts are identical, so no new version was made and the recorded source is unchanged.');
+          }
+          const warn = [...relink, ...note];
+          return warn.length ? { ...same, warnings: warn } : same;
         }
         // The new proof must name the proof of the version it follows. If another save landed in between, the
         // predecessor is stale and the chain would break, so the caller recomputes and retries instead.
