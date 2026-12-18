@@ -187,7 +187,7 @@ describe('a saved receipt keeps where its Jira data came from', () => {
     const kv = memoryKv();
     const store = createReceiptStore(kv);
     const base = createHandlers({ fetchIssueRaw: fakeJira(issueMap), searchPageRaw: async () => page(datesFor()), now: () => new Date('2026-12-18T12:00:00Z') });
-    const h = createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store, canViewIssues: async () => ({ ok: true, allowed: true }), now: () => new Date('2026-12-18T12:00:00Z') });
+    const h = createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store, canViewIssues: Object.assign(async () => ({ ok: true, allowed: true }), { metricSources: async () => ({ ok: true, allowed: true }) }), now: () => new Date('2026-12-18T12:00:00Z') });
     return { kv, store, h };
   }
   const payload = {
@@ -199,7 +199,7 @@ describe('a saved receipt keeps where its Jira data came from', () => {
     metricSource: src({ from: '2026-10-05', to: '2026-11-15' }),
   };
 
-  it('stores the query beside the version and says it matches the receipt data fingerprint', async () => {
+  it('seals the query inside the saved version and says it matches the receipt data fingerprint', async () => {
     const { h } = await setup();
     const saved = await h.saveReceipt(payload);
     assert.equal(saved.ok, true);
@@ -208,29 +208,28 @@ describe('a saved receipt keeps where its Jira data came from', () => {
     assert.equal(got.ok, true);
     assert.equal(got.dataSource.jql, 'project = SUP AND type = Bug');
     assert.equal(got.dataSource.issuesMatched, 21);
+    assert.equal(got.dataSource.asOf, '2026-12-18');
+    assert.equal(got.dataSource.sealed, true);
     assert.equal(got.dataSource.matchesReceipt, true);
-    assert.ok(got.dataSource.recordedAt);
   });
 
-  it('does not change the sealed receipt: it still verifies, with the source stored under a separate key', async () => {
+  it('the source lives inside the sealed record, not under a separate key, and the version still verifies', async () => {
     const { kv, store, h } = await setup();
     await h.saveReceipt(payload);
-    assert.ok([...kv.data.keys()].some((k) => k.endsWith(':v1:source')));
+    assert.equal([...kv.data.keys()].some((k) => k.endsWith(':v1:source')), false);
     const hist = await store.history({ type: 'contract', id: 'BUGS-1' });
     assert.equal(hist.allVerified, true);
     assert.equal(hist.proofs.every((p) => p.ok), true);
-    const list = await store.listSubjects({ type: 'contract' });
-    assert.deepEqual(list.subjects.map((s) => s.id), ['BUGS-1']);
+    assert.equal(hist.sources.length, 1);
+    assert.equal(hist.sources[0].sealed, true);
   });
 
-  it('saving the identical receipt again adds nothing and does not rewrite the source', async () => {
-    const { kv, h } = await setup();
+  it('saving the identical receipt again adds nothing', async () => {
+    const { store, h } = await setup();
     await h.saveReceipt(payload);
-    const before = JSON.stringify(kv.data.get([...kv.data.keys()].find((k) => k.endsWith(':v1:source'))));
     const again = await h.saveReceipt(payload);
     assert.equal(again.created, false);
-    const after = JSON.stringify(kv.data.get([...kv.data.keys()].find((k) => k.endsWith(':v1:source'))));
-    assert.equal(before, after);
+    assert.equal((await store.history({ type: 'contract', id: 'BUGS-1' })).receipts.length, 1);
   });
 
   it('a pasted CSV receipt has no source note', async () => {
@@ -241,22 +240,37 @@ describe('a saved receipt keeps where its Jira data came from', () => {
     assert.equal((await h.getSavedReceipt({ subjectId: 'BUGS-1', version: 1 })).dataSource, null);
   });
 
-  it('a note that does not match the receipt data fingerprint is reported as not matching', async () => {
-    const { kv, h } = await setup();
-    await h.saveReceipt(payload);
-    const key = [...kv.data.keys()].find((k) => k.endsWith(':v1:source'));
-    kv.data.set(key, { ...kv.data.get(key), datasetHash: 'f'.repeat(64) });
-    assert.equal((await h.getSavedReceipt({ subjectId: 'BUGS-1', version: 1 })).dataSource.matchesReceipt, false);
+  it('changing the stored query, range or counts makes the version fail verification and the source stop matching', async () => {
+    for (const change of [{ jql: 'project = OTHER' }, { from: '2026-09-01' }, { issuesMatched: 3 }, { asOf: '2026-12-19' }]) {
+      const { kv, store, h } = await setup();
+      await h.saveReceipt(payload);
+      const key = [...kv.data.keys()].find((k) => k.endsWith(':v1'));
+      const rec = kv.data.get(key);
+      kv.data.set(key, { ...rec, dataSource: { ...rec.dataSource, ...change } });
+      const hist = await store.history({ type: 'contract', id: 'BUGS-1' });
+      assert.equal(hist.allVerified, false, JSON.stringify(change));
+      assert.equal((await h.getSavedReceipt({ subjectId: 'BUGS-1', version: 1 })).dataSource?.matchesReceipt ?? false, false);
+    }
   });
 
-  it('a failure recording the note never undoes the save', async () => {
-    const { store, h } = await setup();
-    const orig = store.putDataSource;
-    store.putDataSource = async () => ({ ok: false, error: { code: 'STORAGE_UNAVAILABLE' } });
-    const saved = await h.saveReceipt(payload);
-    store.putDataSource = orig;
-    assert.equal(saved.ok, true);
-    assert.equal(saved.created, true);
-    assert.ok(saved.warnings.some((w) => /could not be stored/.test(w)));
+  it('removing the sealed source from a version also fails verification', async () => {
+    const { kv, store, h } = await setup();
+    await h.saveReceipt(payload);
+    const key = [...kv.data.keys()].find((k) => k.endsWith(':v1'));
+    const { dataSource: _d, ...rest } = kv.data.get(key);
+    kv.data.set(key, rest);
+    assert.equal((await store.history({ type: 'contract', id: 'BUGS-1' })).allVerified, false);
+  });
+
+  it('a version saved before sealing (a loose note beside it) is shown as a note, never as sealed', async () => {
+    const { kv, store, h } = await setup();
+    const { metricSource: _m, ...rest } = payload;
+    const csvText = 'date,value\n2026-10-05,5\n2026-10-12,5\n2026-10-19,5\n2026-10-26,2\n2026-11-02,2\n2026-11-09,2\n';
+    await h.saveReceipt({ ...rest, csvText });
+    const rec = kv.data.get([...kv.data.keys()].find((k) => k.endsWith(':v1')));
+    await store.putDataSource({ type: 'contract', id: 'BUGS-1' }, 1, { type: 'jira_count', jql: 'project = SUP', dateField: 'created', bucket: 'week', from: '2026-10-05', to: '2026-11-15', datasetHash: rec.dataset.hash }, '2026-12-18T09:00:00.000Z');
+    const got = await h.getSavedReceipt({ subjectId: 'BUGS-1', version: 1 });
+    assert.equal(got.dataSource.sealed, false);
+    assert.equal(got.dataSource.matchesReceipt, true);
   });
 });
