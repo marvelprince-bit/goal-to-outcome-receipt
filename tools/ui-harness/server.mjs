@@ -9,12 +9,15 @@ import { createReceiptStore } from '/home/claude/outcome-receipt/forge-app/src/s
 import { memoryKv } from '/home/claude/outcome-receipt/test/kv-fixture.js';
 const kv = memoryKv();
 const search = async (jql) => respond(200, { isLast: true, issues: /parent = GTOR-50/.test(jql) ? ['GTOR-51', 'GTOR-52', 'GTOR-53'].map((k) => jiraIssue(k)) : [] });
-const requestGraph = async () => ({ status: 200, json: async () => ({ data: { jiraWorkItemGoals: { edges: [{ node: { id: 'g1', key: 'GOAL-7', name: 'Raise 90-day retention to 80%', url: 'https://example.com/goal/7', archived: false } }] } } }) });
+// The harness can switch goals off (POST /harness/goals-off) to show the "no goal linked" guidance.
+let goalsOff = false;
+const requestGraph = async () => ({ status: 200, json: async () => ({ data: { jiraWorkItemGoals: { edges: goalsOff ? [] : [{ node: { id: 'g1', key: 'GOAL-7', name: 'Raise 90-day retention to 80%', url: 'https://example.com/goal/7', archived: false } }] } } }) });
 const base0 = createHandlers({ fetchIssueRaw: jira, searchIssuesRaw: search, requestGraph });
 const base = { ...base0, getIssueGoals: (p) => base0.getIssueGoals(p, { cloudId: '3fba37e9-abbb-4141-b02b-c0c986f2fa6b' }) };
 const h = { ...base, ...createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store: createReceiptStore(kv) }) };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 http.createServer(async (req, res) => {
+  if (req.method === 'POST' && req.url === '/harness/goals-off') { goalsOff = true; return res.end('ok'); }
   if (req.method === 'POST' && req.url === '/invoke') {
     let b = ''; for await (const c of req) b += c;
     const { name, payload } = JSON.parse(b);
