@@ -21,7 +21,7 @@ Built for Atlassian Codegeist 2026.
 | **Issue panel** | "Outcome receipts" on any Jira issue, including receipts for an epic's child work, plus the Atlassian goal the work contributes to (Teamwork Graph). |
 | **Claim Gate** | Tick what a success statement says (work delivered, measure improved, target achieved, work caused the result). Each part is judged against the latest saved receipt: verified, contradicted or unknown. Cause is always unknown. It also shows the statement the evidence does support. No language model is involved. |
 | **Gap investigation** | After a missed or weak outcome: the verified facts, the evidence gaps and cautions, the arithmetic of what recovery would take, and review actions that all stay "Pending approval". It never proposes a cause and changes nothing. No language model is involved. |
-| **AI hypotheses** | Optional. After a gap investigation, an Atlassian hosted model proposes up to three hypotheses to test. Each must cite real findings, may not state a cause, may not use a number that is not in the evidence, and is shown as untested. Anything that fails those checks is dropped. |
+| **AI hypotheses** | Optional. After a gap investigation, an Atlassian hosted model proposes up to three hypotheses to test. Each must name one angle the evidence offers and cite its finding, declare every figure it uses with its role (checked against the evidence, signs included), take an angle no other hypothesis took, and may not state or suggest a cause. It is shown as untested. Anything that fails is dropped and the model gets one chance to replace it. |
 | **Decision center** | Each proposed action can be approved, rejected or sent back for more investigation by a person. Every decision is kept (who, when, note) and none can be edited. Decisions attach to one investigation digest, so changed evidence never inherits an old approval. |
 | **Approved Jira task** | After approval, one click creates one Jira task as you, labelled `outcome-receipt`, with acceptance criteria and a link back to the investigation digest. It is created once even on repeated clicks, never by the agent or the monitor. Needs the `write:jira-work` scope. |
 | **Hourly monitor** | A scheduled trigger re-verifies saved receipts, records an investigation for any with gaps, and re-reads the Jira work each receipt links to (read only, as the app) to report when delivery has changed since the receipt was saved. A "Needs attention" list is waiting. It calls no model, changes no receipt and no Jira issue. Whether the app can read your projects as itself depends on your site's permissions; if it cannot, it says nothing rather than guessing. |
@@ -36,6 +36,8 @@ Each saved version is recomputed on the backend from live Jira data (the browser
 - a **seal** over every field, so an edited record is caught;
 - a **proof package** with the exact inputs, so anyone can replay the calculation and compare;
 - a **chain**: each proof names the previous version's proof, so a removed or reordered version is caught.
+- **promise continuity**: a new version may add an amendment but never edit, drop or replace a promise an earlier version recorded. A save that tries is refused, and a stored history that did so under an older app version is reported as "promise rewritten" and is never treated as verified;
+- a **whole-history check**: the Claim Gate, the monitor, Rovo and MCP trust a receipt only when every version in its history checks out, not only the newest.
 
 Every stored record is re-checked each time it is read. Someone who cannot see all of a receipt's linked Jira work can neither read it nor add a version to it. Details, failure handling and what is not proven: [docs/STORAGE_AND_INTEGRITY.md](docs/STORAGE_AND_INTEGRITY.md).
 
@@ -77,7 +79,7 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 
 ## Tests
 
-388 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
+425 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
 
 ## Not built, and not claimed
 
@@ -85,6 +87,8 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 - Starting from an Atlassian goal and finding its work (today the app goes from work to goal).
 - Teamwork Graph is a Preview service and was intermittent on our site; when it is down, the panel shows the goal you were last shown, labelled with when it was confirmed.
 - Demo numbers in `demo/` are invented for the demonstration.
+- One contract can hold at most 20 versions counted from Jira queries, because each is re-checked as the reader when the history is opened. The 21st is refused with a clear message.
+- Approval and as-of dates in the future are refused.
 
 ## Repository layout
 
