@@ -21,7 +21,7 @@
       "fail": 0
     },
     "fence-adversarial": {
-      "pass": 21,
+      "pass": 33,
       "fail": 0
     },
     "allowed-by-design": {
@@ -231,14 +231,86 @@
       "detail": ""
     },
     {
-      "group": "allowed-by-design",
-      "name": "kept: Onboarding drop-off may account for the remaining gap.",
+      "group": "fence-adversarial",
+      "name": "drops: tentative \"may explain\"",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: tentative \"may account for\"",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: \"contributed to\"",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: baseline value declared as the target",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: number next to the wrong role word",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: negative figure that is positive in the evidence",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: movement described in the wrong direction",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: invented business event",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: angle the evidence does not offer",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: text not about its angle",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: number not declared as a figure",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: a second hypothesis on the same angle, however it is worded",
       "pass": true,
       "detail": ""
     },
     {
       "group": "allowed-by-design",
-      "name": "kept: Onboarding drop-off may explain part of the remaining gap.",
+      "name": "kept: Any change from the work might need longer than the observation window to appear.",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "allowed-by-design",
+      "name": "kept: Factors outside the linked work might have changed the level of the measure in both windows.",
       "pass": true,
       "detail": ""
     },
