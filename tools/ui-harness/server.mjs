@@ -11,6 +11,7 @@ import { createDecisionStore } from '/home/claude/outcome-receipt/forge-app/src/
 import { createDecisionHandlers } from '/home/claude/outcome-receipt/forge-app/src/resolvers/decision-handlers.js';
 import { monitorTick } from '/home/claude/outcome-receipt/forge-app/src/monitor.js';
 import { memoryKv } from '/home/claude/outcome-receipt/test/kv-fixture.js';
+import { createSealStore } from '/home/claude/outcome-receipt/forge-app/src/seals.js';
 const kv = memoryKv();
 const search = async (jql) => respond(200, { isLast: true, issues: /parent = GTOR-50/.test(jql) ? ['GTOR-51', 'GTOR-52', 'GTOR-53'].map((k) => jiraIssue(k)) : [] });
 // The harness can switch goals off (POST /harness/goals-off) to show the "no goal linked" guidance.
@@ -30,7 +31,7 @@ let created = 0;
 // Fake Jira write: creates KAN-n tasks, so the click through proves the flow without touching a real site.
 const jiraWrite = { createIssue: async () => { created += 1; return { status: 201, json: async () => ({ key: `KAN-${100 + created}`, id: String(100 + created) }), text: async () => '' }; } };
 const canViewIssues = async () => ({ ok: true, allowed: true });
-const h = { ...base, ...createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store, hypothesize }), ...createDecisionHandlers({ store, decisions, kv, canViewIssues, jira: jiraWrite }) };
+const h = { ...base, ...createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store, hypothesize, seals: createSealStore(kv) }), ...createDecisionHandlers({ store, decisions, kv, canViewIssues, jira: jiraWrite }) };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 http.createServer(async (req, res) => {
   if (req.method === 'POST' && req.url === '/harness/goals-off') { goalsOff = true; return res.end('ok'); }
