@@ -182,6 +182,36 @@ function Field({ label, children, hint }) {
   );
 }
 
+function SealPanel({ form, amendments }) {
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  async function seal() {
+    setBusy(true);
+    try {
+      setRes(await call('sealPromise', { subject: { id: form.id, name: form.name }, versions: buildVersions(form, amendments).map(({ contract }) => ({ contract })) }));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="box info seal">
+      <strong>Seal the promise before you look at results</strong>
+      <p className="note">The app stores a fingerprint of this contract with its own clock. Later, the receipt can say the app saw this exact promise before the observation window opened and before any result was stored. That is a time the app witnessed, not one that was typed in. The contract itself is not stored. It does not prove who approved the promise.</p>
+      <div className="row"><button onClick={seal} disabled={busy || !form.id.trim()}>Seal this promise now</button></div>
+      {res && !res.ok && <ErrorBox error={res.error} />}
+      {res?.ok && (
+        <ul className="seal-list">
+          {res.seals.map((x) => (
+            <li key={x.version}>
+              Version {x.version}: {x.alreadySealed ? 'already sealed on' : 'sealed on'} {fmtWhen(x.sealedAt)}. Fingerprint {x.hash.slice(0, 16)}...
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ContractTab({ form, set, amendments, setAmendments, onExample }) {
   const bind = (k) => ({ value: form[k], onChange: (e) => set({ ...form, [k]: e.target.value }) });
   return (
@@ -239,6 +269,7 @@ function ContractTab({ form, set, amendments, setAmendments, onExample }) {
         );
       })}
       <div className="row"><button onClick={() => setAmendments([...amendments, { approvedAt: '', target: '', observationStart: '', observationEnd: '' }])}>Add an amendment</button></div>
+      <SealPanel form={form} amendments={amendments} />
       <p className="note">The contract form itself is not stored. Saved receipts keep the full contract, every amendment and the proof; see the Saved receipts tab.</p>
     </section>
   );
@@ -386,6 +417,56 @@ function Verdict({ label: title, value, detail }) {
 const pctText = (x) => (typeof x === 'number' && Number.isFinite(x) ? `${Math.round(x * 100)}%` : null);
 
 /** The receipt itself, identical for a preview and a saved version, so what is saved is exactly what was shown. */
+/** Baseline, observed result and each promise's target on one scale. Each target is drawn with the result measured for it. */
+function PromiseChart({ r }) {
+  const o = r.outcome ?? {};
+  const c = r.commitments;
+  const tv = (t) => (typeof t === 'number' ? t : t?.value);
+  const firstV = c?.versions?.[0];
+  const amended = Boolean(c && c.amendments?.length > 0 && firstV);
+  const cur = { base: o.baseline?.value, mean: o.observation?.mean, target: tv(o.target) };
+  const orig = amended ? { base: firstV.outcome?.baseline?.value, mean: firstV.outcome?.observation?.mean, target: tv(firstV.contract?.target) } : cur;
+  const nums = [orig.base, orig.mean, orig.target, cur.mean, cur.target].filter((x) => typeof x === 'number' && Number.isFinite(x));
+  if (nums.length < 3 || typeof orig.base !== 'number' || typeof orig.mean !== 'number' || typeof orig.target !== 'number') return null;
+  const lo = Math.min(...nums);
+  const hi = Math.max(...nums);
+  const pad = (hi - lo || 1) * 0.18;
+  const min = lo - pad;
+  const max = hi + pad;
+  const W = 640;
+  const L = 30;
+  const R = W - 30;
+  const x = (v) => L + ((v - min) / (max - min)) * (R - L);
+  const marks = [
+    { key: 'b', label: 'Baseline', v: orig.base, color: '#7a869a' },
+    { key: 'o', label: amended && cur.mean !== orig.mean ? 'Observed (original window)' : 'Observed', v: orig.mean, color: '#0c66e4' },
+    { key: 't', label: amended ? 'Original target' : 'Target', v: orig.target, color: '#6e5dc6' },
+  ];
+  if (amended && typeof cur.target === 'number') marks.push({ key: 'c', label: 'Current target', v: cur.target, color: '#c25100' });
+  if (amended && typeof cur.mean === 'number' && cur.mean !== orig.mean) marks.push({ key: 'm', label: 'Observed (current window)', v: cur.mean, color: '#1f845a' });
+  const sorted = [...marks].sort((a, b) => a.v - b.v);
+  const placed = sorted.map((m, i) => ({ ...m, up: i % 2 === 0 }));
+  const desc = placed.map((m) => `${m.label} ${m.v}`).join(', ');
+  const y0 = 92;
+  return (
+    <figure className="promise-chart">
+      <svg viewBox={`0 0 ${W} 190`} role="img" aria-label={`Scale: ${desc}`} width="100%">
+        <line x1={L} y1={y0} x2={R} y2={y0} stroke="#c1c7d0" strokeWidth="2" />
+        <rect x={Math.min(x(orig.base), x(orig.mean))} y={y0 - 6} width={Math.abs(x(orig.mean) - x(orig.base))} height="12" fill="#0c66e4" opacity="0.25" rx="2" />
+        {placed.map((m) => (
+          <g key={m.key}>
+            <line x1={x(m.v)} y1={m.up ? y0 - 46 : y0 + 12} x2={x(m.v)} y2={m.up ? y0 - 8 : y0 + 50} stroke={m.color} strokeWidth="2" />
+            <circle cx={x(m.v)} cy={y0} r="6" fill={m.color} />
+            <text x={x(m.v)} y={m.up ? y0 - 62 : y0 + 66} textAnchor="middle" fontSize="12" fontWeight="600" fill={m.color}>{m.label}</text>
+            <text x={x(m.v)} y={m.up ? y0 - 50 : y0 + 80} textAnchor="middle" fontSize="12" fill="#172b4d">{Math.round(m.v * 100) / 100}</text>
+          </g>
+        ))}
+      </svg>
+      <figcaption className="note">{amended ? 'Each promise is shown with the result measured for it. If the observation window changed, both results appear.' : 'The shaded band is how far the measure moved from baseline to observed.'}</figcaption>
+    </figure>
+  );
+}
+
 function ReceiptBody({ r, stamp, warnings }) {
   const d = r.delivery ?? {};
   const o = r.outcome ?? {};
@@ -403,6 +484,7 @@ function ReceiptBody({ r, stamp, warnings }) {
       {drift?.differs && (
         <p className="note">The outcome verdict is against the current promise. Against the original promise it is {label(drift.originalStatus).toLowerCase()}.</p>
       )}
+      <PromiseChart r={r} />
       {r.commitments && <CommitmentsView c={r.commitments} />}
       {(d.steps?.length || o.steps?.length) ? (
         <>
@@ -805,12 +887,18 @@ function NeedsAttention({ onOpen }) {
         <ul>
           {res.items.map((i) => (
             <li key={i.contractId}>
-              <button onClick={() => onOpen(i.contractId)}>{i.contractId}</button> version {i.version}: {i.undecided} action{i.undecided === 1 ? '' : 's'} waiting{i.shortfall !== null && i.shortfall !== undefined ? `, gap to the original target ${i.shortfall}` : ''} <span className="note">(found by {i.source === 'monitor' ? 'the hourly monitor' : 'a person'})</span>
+              <button onClick={() => onOpen(i.contractId)}>{i.contractId}</button> version {i.version}:
+              {i.undecided > 0 && <> {i.undecided} action{i.undecided === 1 ? '' : 's'} waiting{i.shortfall !== null && i.shortfall !== undefined ? `, gap to the original target ${i.shortfall}` : ''} <span className="note">(found by {i.source === 'monitor' ? 'the hourly monitor' : 'a person'})</span></>}
+              {i.deliveryChanged && (
+                <div className="note">
+                  The linked Jira work has changed since this receipt was saved: {i.drift.stored.done} of {i.drift.stored.total} done then, {i.drift.live.done} of {i.drift.live.total} done on {i.drift.checkedAt.slice(0, 16).replace('T', ' ')} UTC. Open the receipt and save a new version if the change matters. Nothing was changed.
+                </div>
+              )}
             </li>
           ))}
         </ul>
       )}
-      {hb && res.items.length > 0 && <p className="note">The monitor last checked {hb.at.slice(0, 16).replace('T', ' ')} UTC. It reads saved receipts only and changes nothing.</p>}
+      {hb && res.items.length > 0 && <p className="note">The monitor last checked {hb.at.slice(0, 16).replace('T', ' ')} UTC. It re-reads the linked Jira work and reports changes. It changes nothing.</p>}
     </div>
   );
 }
@@ -897,6 +985,20 @@ function SavedTab({ form }) {
           <div className={`box ${history.allVerified && history.proofs.every((p) => p.ok) ? 'ok' : 'error'}`}>
             <strong>{history.allVerified && history.proofs.every((p) => p.ok) ? `Every version of ${id} checks out` : 'A stored version failed its check'}</strong>
           </div>
+          {history.witness?.summary && (
+            <div className={`box ${history.witness.versions?.[0]?.sealed && history.witness.versions[0].beforeWindowOpened ? 'ok' : 'info'}`}>
+              <strong>Promise witness</strong>
+              <div>{history.witness.summary}</div>
+              {history.witness.versions.length > 1 && (
+                <ul>
+                  {history.witness.versions.map((v) => (
+                    <li key={v.version}>Version {v.version}: {v.sealed ? `sealed ${fmtWhen(v.sealedAt)}` : 'not sealed with this app'}</li>
+                  ))}
+                </ul>
+              )}
+              <small className="note">{history.witness.note}</small>
+            </div>
+          )}
           {history.integrity.some((i) => i.legacy) && (
             <div className="box legacy">Some versions were saved by an earlier version of this app, before sealing. They are checked under the rules they were saved with; their limitations and timestamps cannot be checked.</div>
           )}

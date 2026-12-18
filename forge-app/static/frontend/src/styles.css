@@ -117,3 +117,7 @@ input.wide { flex: 1; min-width: 320px; }
 .decision-list li { padding: 0.5rem 0; border-top: 1px solid #dfe1e6; }
 .decision-note { flex: 1 1 12rem; min-width: 8rem; }
 .needs-attention ul { margin: 0.25rem 0 0.25rem 1.1rem; padding: 0; }
+
+.promise-chart { margin: 14px 0; }
+.promise-chart svg { max-width: 640px; display: block; }
+.seal-list { margin: 8px 0 0; padding-left: 20px; }
