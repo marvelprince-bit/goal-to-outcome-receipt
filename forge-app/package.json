@@ -11,6 +11,7 @@
   "dependencies": {
     "@forge/api": "^6.0.0",
     "@forge/kvs": "^2.1.5",
+    "@forge/llm": "^1.1.2",
     "@forge/resolver": "^1.7.0"
   }
 }
