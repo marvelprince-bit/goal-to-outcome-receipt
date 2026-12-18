@@ -19,6 +19,12 @@ Built for Atlassian Codegeist 2026.
 | **Receipt** | Both verdicts, the numbers behind them, and every limitation, in plain language. |
 | **Changed promises** | If the target is changed after the fact, the receipt reports the result against both the current and the original promise. Lowering the bar cannot hide a miss. |
 | **Issue panel** | "Outcome receipts" on any Jira issue, including receipts for an epic's child work, plus the Atlassian goal the work contributes to (Teamwork Graph). |
+| **Claim Gate** | Tick what a success statement says (work delivered, measure improved, target achieved, work caused the result). Each part is judged against the latest saved receipt: verified, contradicted or unknown. Cause is always unknown. It also shows the statement the evidence does support. No language model is involved. |
+| **Gap investigation** | After a missed or weak outcome: the verified facts, the evidence gaps and cautions, the arithmetic of what recovery would take, and review actions that all stay "Pending approval". It never proposes a cause and changes nothing. No language model is involved. |
+| **AI hypotheses** | Optional. After a gap investigation, an Atlassian hosted model proposes up to three hypotheses to test. Each must cite real findings, may not state a cause, may not use a number that is not in the evidence, and is shown as untested. Anything that fails those checks is dropped. |
+| **Decision center** | Each proposed action can be approved, rejected or sent back for more investigation by a person. Every decision is kept (who, when, note) and none can be edited. Decisions attach to one investigation digest, so changed evidence never inherits an old approval. |
+| **Approved Jira task** | After approval, one click creates one Jira task as you, labelled `outcome-receipt`, with acceptance criteria and a link back to the investigation digest. It is created once even on repeated clicks, never by the agent or the monitor. Needs the `write:jira-work` scope. |
+| **Hourly monitor** | A scheduled trigger re-verifies saved receipts and records an investigation for any with gaps, so a "Needs attention" list is waiting. It reads the app's own storage only. No Jira call, no model, no receipt changed. |
 | **Rovo agent** | "Outcome Receipt Agent" answers "did the onboarding work move retention?" from verified receipts only, and writes honest leadership summaries. |
 
 ## Why the receipts can be trusted
@@ -41,12 +47,13 @@ node tools/verify-receipt.mjs demo/proofs/amended-demo-proof.json
 
 - **Forge** (Node.js 24 runtime), Custom UI
 - **Jira modules:** global page, Apps menu page, issue panel
-- **Rovo:** agent with three read only actions
+- **Rovo:** agent with five read only actions (list receipts, get a receipt, check live delivery, check a success claim, investigate a gap)
+- **Forge LLMs** (optional): untested hypotheses after a gap investigation. Fenced and validated by the app, cached, capped per day, and the app works fully without it.
 - **Teamwork Graph** (Preview): `jiraWorkItemGoals`, read as the user
 - **Forge storage** (KVS) with create-only writes
 - **Jira REST API v3**, including enhanced JQL search, always as the user
 
-Scopes: `read:jira-work`, `storage:app`, `read:graph:issue:jira`, `read:graph:goal:atlassian`. All read only except the app's own storage.
+Scopes: `read:jira-work`, `storage:app`, `read:graph:issue:jira`, `read:graph:goal:atlassian`, `write:jira-work`. The only Jira write is creating the task a person approved, as that person.
 
 ## Run it
 
@@ -68,7 +75,7 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 
 ## Tests
 
-267 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser.
+325 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including the case it still misses, are in `docs/EVALUATION.md`.
 
 ## Not built, and not claimed
 

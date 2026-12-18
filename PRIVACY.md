@@ -1,6 +1,6 @@
 # Privacy policy: Goal to Outcome Receipt
 
-Last updated: December 16, 2026
+Last updated: December 18, 2026
 
 Goal to Outcome Receipt is a Forge app for Jira. This page explains what data it reads, what it stores, and where that data goes.
 
@@ -24,7 +24,20 @@ When you save a receipt, it is stored in the app's own Forge storage on your Atl
 
 The app also keeps a short-lived cache of the goal shown next to a work item, keyed by your Atlassian account id, so the goal can still be shown when the goal service is briefly unavailable.
 
+Investigations and decisions are also stored: the investigation's numbers and review actions, and for each decision the Atlassian account id of the person, the time, their choice and an optional note of up to 300 characters. Decisions are never edited, only added to. If a person approves an action and creates a task, the Jira issue key is stored with it. A scheduled monitor runs hourly, reads only this storage and records investigations; it calls neither Jira nor a model.
+
+Creating a task uses the `write:jira-work` scope and runs as the person who clicked, so Jira's own permissions apply. The app never creates or edits Jira work on its own.
+
 Saved receipts are never changed after saving. Anyone on your site can see a receipt only if they can see all of the Jira work it links to.
+
+## AI hypotheses (optional)
+
+When you ask the app to suggest hypotheses after a gap investigation, it sends the investigation's findings to an Atlassian hosted language model through the Forge LLMs API. This is the only AI call the app makes, and it goes to Atlassian, not to the developer or any other company.
+
+- **What is sent:** the numbers and the sentences the app itself wrote for that investigation (for example baseline, observed value, target, and findings such as "3 of 3 counted issues are done"). No Jira titles, descriptions, comments or people are sent.
+- **What comes back** is shown as untested hypotheses, checked by the app before display, and never changes a receipt, a target or any Jira work.
+- **What is stored:** the accepted hypotheses for an investigation, so the same investigation is not sent twice, and a daily counter of AI runs for your site. Both live in the app's own Forge storage.
+- The app works fully without this feature. If the AI service is unavailable or at its usage limit, the app says so and carries on.
 
 ## Rovo agent
 

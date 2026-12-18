@@ -5,7 +5,8 @@
   "type": "module",
   "main": "src/engine/index.js",
   "scripts": {
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "eval": "node eval/run.js"
   },
   "engines": {
     "node": ">=20"
