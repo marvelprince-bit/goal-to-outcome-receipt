@@ -50,7 +50,13 @@ describe('hypothesis fence', () => {
     assert.equal((await run(async () => respond('nope'))).hypotheses.length, 0);
   });
   it('caps at three and drops duplicates', async () => {
-    const many = ['alpha', 'bravo', 'charlie', 'delta', 'echo'].map((x) => ({ ...good, statement: `Variant ${x} may matter for the remaining gap.` }));
+    const many = [
+      'The measure may have been defined differently across periods, which could matter for the remaining gap.',
+      'Customers who joined late in the window might have lowered the observed result against the baseline.',
+      'The target could have been set above what the earlier trend allowed, so the gap may reflect planning.',
+      'Seasonal movement might have affected the observation window compared with the baseline period.',
+      'Data entry delays may have left part of the window under counted.',
+    ].map((statement) => ({ ...good, statement }));
     const r = await run(async () => respond([...many, many[0]]));
     assert.equal(r.hypotheses.length, 3);
   });

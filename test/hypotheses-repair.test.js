@@ -95,3 +95,24 @@ describe('hypothesis generation: instructions and one repair round', () => {
     assert.equal(m, 1);
   });
 });
+
+describe('audit points 10 and 12', () => {
+  it('an answer cached under other instructions is not reused', async () => {
+    const kv = memoryKv();
+    await kv.set(`llm:hyp:${inv.digest}`, { schema: 'outcome-hypotheses/1', result: { hypotheses: [{ statement: 'old' }] } });
+    let calls = 0;
+    const llm = async () => { calls += 1; return respond([ok1, ok2]); };
+    const r = await generateHypotheses({ inv, llm, kv });
+    assert.equal(r.state, 'generated');
+    assert.ok(calls >= 1);
+  });
+
+  it('an empty answer gets the repair round', async () => {
+    const kv = memoryKv();
+    let calls = 0;
+    const llm = async () => { calls += 1; return calls === 1 ? { choices: [{ message: {} }] } : respond([ok1, ok2]); };
+    const r = await generateHypotheses({ inv, llm, kv });
+    assert.equal(calls, 2);
+    assert.equal(r.hypotheses.length, 2);
+  });
+});

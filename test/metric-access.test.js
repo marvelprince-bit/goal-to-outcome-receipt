@@ -141,7 +141,9 @@ describe('createMetricSourceCheck', () => {
   });
   it('refuses to check an unreasonable number of different sources', async () => {
     const check = createMetricSourceCheck(async () => ({ ok: true, hash: 'a'.repeat(64) }));
-    const many = Array.from({ length: 6 }, (_, i) => ({ ...src, jql: `project = P${i}` }));
+    const six = Array.from({ length: 6 }, (_, i) => ({ ...src, jql: `project = P${i}` }));
+    assert.equal((await check(six)).allowed, true, 'six distinct sources are a normal history, not an error (audit 16)');
+    const many = Array.from({ length: 21 }, (_, i) => ({ ...src, jql: `project = P${i}` }));
     assert.equal((await check(many)).ok, false);
   });
 });

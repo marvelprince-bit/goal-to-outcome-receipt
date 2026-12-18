@@ -13,8 +13,10 @@ const ALL = ['GTOR-51', 'GTOR-52', 'GTOR-53'];
 const csv = ['date,value', ...amendmentDemo.rows.map((p) => `${p.date},${p.value}`)].join('\n');
 const payload = (id = 'R-1', keys = ['GTOR-51', 'GTOR-52'], target = null) => {
   const versions = amendmentDemo.versions.map(({ approvedAt, contract }) => ({ approvedAt, contract: JSON.parse(JSON.stringify(contract)) }));
-  if (target !== null) versions[1].contract.target.value = target;
-  return { subject: { id, name: id }, versions, contractDate: amendmentDemo.contractDate, keys, csvText: csv, asOf: amendmentDemo.asOf, dataRecordedAt: amendmentDemo.dataRecordedAt };
+  // `target` only makes the saved data differ (a different extra row), so the two saves have different fingerprints.
+  // It never edits a contract version the saved receipt already records: that is refused as a changed promise.
+  const csvText = target === null ? csv : `${csv}\n2026-05-${String(target % 28 + 1).padStart(2, '0')},${target}`;
+  return { subject: { id, name: id }, versions, contractDate: amendmentDemo.contractDate, keys, csvText, asOf: amendmentDemo.asOf, dataRecordedAt: amendmentDemo.dataRecordedAt };
 };
 const base = createHandlers({ fetchIssueRaw: fakeJira(Object.fromEntries(ALL.map((k) => [k, respond(200, jiraIssue(k, { created: '2026-01-10T09:00:00.000+0000' }))]))) });
 const preview = (p) => base.previewAmendedReceipt(p);

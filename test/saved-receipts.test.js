@@ -30,7 +30,8 @@ const setup = (kvOpts) => {
   const h = createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store, now: () => new Date(Date.UTC(2026, 6, 10, 12, t++)) });
   return { kv, store, h };
 };
-const withTarget = (n) => payload({ versions: [payload().versions[0], { ...payload().versions[1], contract: { ...payload().versions[1].contract, target: { value: n } } }] });
+// A new target is a later amendment (version 3), never an edit of a version the saved receipt already records.
+const withTarget = (n) => payload({ versions: [...payload().versions, { approvedAt: '2026-07-20T10:00:00Z', contract: { ...payload().versions[1].contract, target: { value: n } } }] });
 const subject = { type: 'contract', id: 'DEMO-AMEND' };
 
 describe('saved receipts: amended receipts and proof packages', () => {

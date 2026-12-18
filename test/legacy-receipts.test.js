@@ -16,7 +16,9 @@ const KEYS = ['GTOR-51', 'GTOR-52'];
 const csv = ['date,value', ...amendmentDemo.rows.map((p) => `${p.date},${p.value}`)].join('\n');
 const payload = (target = null) => {
   const versions = amendmentDemo.versions.map(({ approvedAt, contract }) => ({ approvedAt, contract: JSON.parse(JSON.stringify(contract)) }));
-  if (target !== null) versions[1].contract.target.value = target;
+  // The stored legacy history already records 75 as version 2. A new target is a later amendment (version 3), never an edit.
+  if (target !== null) versions[1].contract.target.value = 75;
+  if (target !== null) versions.push({ approvedAt: '2026-07-20T10:00:00Z', contract: { ...JSON.parse(JSON.stringify(versions[1].contract)), target: { value: target } } });
   return { subject: { id: 'LEGACY-1', name: 'Legacy' }, versions, contractDate: amendmentDemo.contractDate, keys: KEYS, csvText: csv, asOf: amendmentDemo.asOf, dataRecordedAt: amendmentDemo.dataRecordedAt };
 };
 const subject = { type: 'contract', id: 'LEGACY-1' };
