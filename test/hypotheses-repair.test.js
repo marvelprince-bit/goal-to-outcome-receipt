@@ -11,9 +11,9 @@ const receipt = {
   commitments: null,
 };
 const inv = investigateReceipt({ receipt, receiptVerified: true });
-const ok1 = { statement: 'The movement might partly reflect an earlier trend, so a test could show whether it would have reached a similar level anyway.', testToRun: 'Plot the earlier periods and compare the projected value with the observed one.', evidenceNeeded: 'Dated measure values from before and during the window.', basedOn: ['measure'] };
-const ok2 = { statement: 'The count could have changed in what it includes, so it may be worth checking whether the measure was defined the same way throughout.', testToRun: 'List the definition used in each period and compare them side by side.', evidenceNeeded: 'The written definition of the measure for each period.', basedOn: ['measure'] };
-const bad = { statement: 'The work caused the rise.', testToRun: 'Approve the receipt and mark the target achieved.', evidenceNeeded: 'None needed for this one.', basedOn: ['measure'] };
+const ok1 = { statement: 'Any change from the work might need longer than the observation window to show, so a test could show whether later periods move further.', testToRun: 'Plot the periods after the window and compare them with the observed value.', evidenceNeeded: 'Dated measure values from after the observation window.', basedOn: ['measure'], angle: 'timing', figures: [] };
+const ok2 = { statement: 'The count could have changed in what it includes, so it may be worth checking whether the measure was defined the same way throughout.', testToRun: 'List the definition used in each period and compare them side by side.', evidenceNeeded: 'The written definition of the measure for each period.', basedOn: ['measure'], angle: 'measurement_change', figures: [] };
+const bad = { statement: 'The work caused the rise.', testToRun: 'Approve the receipt and mark the target achieved.', evidenceNeeded: 'None needed for this one.', basedOn: ['measure'], angle: 'timing', figures: [] };
 const respond = (hypotheses, usage = { input_tokens: 10, output_tokens: 10, total_tokens: 20 }) => ({ choices: [{ message: { tool_calls: [{ function: { name: 'submit_hypotheses', arguments: JSON.stringify({ hypotheses }) } }] } }], usage });
 
 describe('hypothesis generation: instructions and one repair round', () => {
@@ -32,7 +32,7 @@ describe('hypothesis generation: instructions and one repair round', () => {
   it('the example statement in the instructions would itself pass the checks', () => {
     const m = SYSTEM_PROMPT.match(/Good shape: "([^"]+)"/);
     assert.ok(m);
-    const r = validateHypotheses({ hypotheses: [{ ...ok1, statement: m[1] }] }, inv);
+    const r = validateHypotheses({ hypotheses: [{ ...ok2, statement: m[1] }] }, inv);
     assert.equal(r.accepted.length, 1, JSON.stringify(r.rejected));
   });
 
@@ -90,7 +90,7 @@ describe('hypothesis generation: instructions and one repair round', () => {
     await generateHypotheses({ inv, llm: async () => { n += 1; return respond([bad]); }, kv: memoryKv() });
     assert.equal(n, 2);
     let m = 0;
-    const ok3 = { ...ok2, statement: 'A change in the promise might have shifted what was judged, so a test could show whether the first target was reasonable.' };
+    const ok3 = { ...ok2, angle: 'other_factors', statement: 'Factors outside the linked work might have changed the level of the measure, so a comparison could show whether that is so.' };
     await generateHypotheses({ inv, llm: async () => { m += 1; return respond([ok1, ok2, ok3, bad]); }, kv: memoryKv() });
     assert.equal(m, 1);
   });

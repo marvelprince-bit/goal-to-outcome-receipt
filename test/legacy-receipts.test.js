@@ -35,11 +35,15 @@ function load(file, { canViewIssues } = {}) {
 
 for (const file of ['legacy-v5-storage.json', 'legacy-v8-storage.json']) {
   describe(`legacy receipts (${file})`, () => {
-    it('are reported as legacy with readable notes, not as failed', async () => {
+    it('are reported as legacy with readable notes; the old in-place edit of version 2 is flagged, not hidden', async () => {
       const { store } = load(file);
       const hist = await store.history(subject);
       assert.equal(hist.ok, true);
-      assert.deepEqual(hist.integrity.map((i) => [i.ok, i.legacy]), [[true, true], [true, true]], JSON.stringify(hist.integrity));
+      // These fixtures were made by the old workflow, which re-saved contract version 2 with a different target (70, then
+      // 75). That rewrite of an already recorded promise is exactly what is now refused, so it is reported (audit 2).
+      assert.deepEqual(hist.integrity.map((i) => [i.ok, i.legacy]), [[true, true], [false, true]], JSON.stringify(hist.integrity));
+      assert.match(hist.integrity[1].problems.join(' '), /PROMISE_REWRITTEN/);
+      assert.equal(hist.chainVerified, false);
       assert.deepEqual(hist.proofs.map((p) => [p.ok, p.legacy]), [[true, true], [true, true]], JSON.stringify(hist.proofs));
       assert.match(hist.proofs[0].notes.join(' '), /0\.2\.0.*digests were checked/);
       assert.match(hist.integrity[0].notes.join(' '), /before sealing/);
@@ -109,7 +113,9 @@ describe('receipts saved by v9 to v16 (sealed, proof stored beside the version)'
   it('verify fully, are not marked legacy, accept a new version and show in the panel', async () => {
     const { h, store } = load('sealed-v16-storage.json');
     const before = await store.history(subject);
-    assert.deepEqual(before.integrity.map((i) => [i.ok, i.legacy]), [[true, false], [true, false]]);
+    // Version 2 of this fixture rewrote the recorded version 2 target in place (old workflow): flagged, never verified.
+    assert.deepEqual(before.integrity.map((i) => [i.ok, i.legacy]), [[true, false], [false, false]]);
+    assert.match(before.integrity[1].problems.join(' '), /PROMISE_REWRITTEN/);
     assert.deepEqual(before.proofs.map((p) => [p.ok, p.legacy]), [[true, false], [true, false]]);
     const r = await h.saveReceipt(payload(72));
     assert.equal(r.ok, true, JSON.stringify(r.error));

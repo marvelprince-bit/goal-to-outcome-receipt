@@ -12,7 +12,7 @@ const receipt = {
   commitments: null,
 };
 const inv = investigateReceipt({ receipt, receiptVerified: true });
-const good = { statement: 'Onboarding drop-off may explain part of the remaining gap of 1.67.', testToRun: 'Compare completion of onboarding steps for retained and lost customers.', evidenceNeeded: 'Step level onboarding completion data for the observation window.', basedOn: ['measure'] };
+const good = { statement: 'The measure might have been counted differently in the observation window, which could matter for the remaining gap of 1.67.', testToRun: 'Compare the written definition of the measure used in each window.', evidenceNeeded: 'The definition of the measure for the baseline and the observation windows.', basedOn: ['measure'], angle: 'measurement_change', figures: [{ role: 'gap_to_original', value: 1.67 }] };
 const respond = (hypotheses) => ({ choices: [{ message: { tool_calls: [{ function: { name: 'submit_hypotheses', arguments: JSON.stringify({ hypotheses }) } }] } }], usage: { input_tokens: 10, output_tokens: 10 } });
 const run = (llm, kv = memoryKv(), now) => generateHypotheses({ inv, llm, kv, now });
 
@@ -50,15 +50,20 @@ describe('hypothesis fence', () => {
     assert.equal((await run(async () => respond('nope'))).hypotheses.length, 0);
   });
   it('caps at three and drops duplicates', async () => {
+    const rich = investigateReceipt({ receipt: { ...receipt, delivery: { ...receipt.delivery, addedAfterContract: 2 }, outcome: { ...receipt.outcome, preexistingTrend: { flagged: true } } }, receiptVerified: true });
+    const h = (statement, angle, basedOn) => ({ ...good, statement, angle, basedOn, figures: [] });
     const many = [
-      'The measure may have been defined differently across periods, which could matter for the remaining gap.',
-      'Customers who joined late in the window might have lowered the observed result against the baseline.',
-      'The target could have been set above what the earlier trend allowed, so the gap may reflect planning.',
-      'Seasonal movement might have affected the observation window compared with the baseline period.',
-      'Data entry delays may have left part of the window under counted.',
-    ].map((statement) => ({ ...good, statement }));
-    const r = await run(async () => respond([...many, many[0]]));
+      h('The measure might have been defined differently across the two windows.', 'measurement_change', ['measure']),
+      h('The movement may continue a trend that began earlier, before the work.', 'earlier_trend', ['trend']),
+      h('Work added after the promise might have changed what was delivered.', 'work_added', ['scope']),
+      h('Any change from the work could need longer than the observation window to show.', 'timing', ['measure']),
+      h('The measure may have been calculated differently between the windows.', 'measurement_change', ['measure']),
+    ];
+    const r = await generateHypotheses({ inv: rich, llm: async () => respond([...many, many[0]]), kv: memoryKv() });
     assert.equal(r.hypotheses.length, 3);
+    const v = validateHypotheses({ hypotheses: [many[0], many[4]] }, rich);
+    assert.equal(v.accepted.length, 1);
+    assert.match(v.rejected[0], /repeats an angle/);
   });
   it('the model sees only findings and numbers, never Jira text', () => {
     const shown = JSON.stringify(modelInput(inv));
@@ -115,7 +120,7 @@ describe('hypothesis availability', () => {
   it('stops at the daily cap', async () => {
     const kv = memoryKv();
     const now = () => new Date('2026-12-20T10:00:00Z');
-    await kv.set('llm:budget:2026-12-20', DAILY_CAP);
+    for (let i = 0; i < DAILY_CAP; i += 1) await kv.set(`llm:budget:2026-12-20:${i}`, true);
     let called = false;
     const r = await run(async () => { called = true; return respond([good]); }, kv, now);
     assert.equal(r.state, 'budget_reached');
@@ -170,5 +175,20 @@ describe('model choice', () => {
     const seen = [];
     await generateHypotheses({ inv, llm: async (p) => { seen.push(p.model); return respond([good]); }, kv: memoryKv(), listModels: async () => { throw new Error('list down'); } });
     assert.deepEqual(seen, ['claude-sonnet-5-5']);
+  });
+});
+
+describe('daily cap under concurrent requests (audit 11)', () => {
+  it('fifty requests at the same moment start at most the daily cap of runs', async () => {
+    const { claimRun } = await import('../forge-app/src/hypotheses.js');
+    const kv = memoryKv();
+    // Every request reads the hint before any of them writes it back, the worst case for a plain counter.
+    const get = kv.get;
+    let gate; const held = new Promise((r) => { gate = r; });
+    kv.get = async (k) => { const v = await get(k); await held; return v; };
+    const all = Array.from({ length: 50 }, () => claimRun(kv, '2026-12-20'));
+    gate();
+    const won = (await Promise.all(all)).filter(Boolean).length;
+    assert.equal(won, DAILY_CAP);
   });
 });

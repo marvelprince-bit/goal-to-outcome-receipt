@@ -202,7 +202,7 @@ describe('rovo investigateGap', () => {
 });
 
 describe('investigateGap with AI hypotheses', () => {
-  const good = { statement: 'Onboarding drop-off may explain part of the remaining gap.', testToRun: 'Compare onboarding completion for retained and lost customers.', evidenceNeeded: 'Step level onboarding completion data.', basedOn: ['measure'] };
+  const good = { statement: 'The measure might have been counted differently in the observation window.', testToRun: 'Compare the written definition of the measure used in each window.', evidenceNeeded: 'The definition of the measure for both windows.', basedOn: ['measure'], angle: 'measurement_change', figures: [] };
   const llmOk = async () => ({ choices: [{ message: { tool_calls: [{ function: { name: 'submit_hypotheses', arguments: JSON.stringify({ hypotheses: [good] }) } }] } }] });
   const withLlm = async (llm) => {
     const { generateHypotheses } = await import('../forge-app/src/hypotheses.js');
