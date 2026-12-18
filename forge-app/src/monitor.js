@@ -35,11 +35,15 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
         const stored = latest.delivery ?? {};
         if (live?.ok === true && live.delivery) {
           liveChecked += 1;
-          const changed = live.delivery.evidence?.digest !== stored.evidence?.digest;
+          // Receipts saved before the evidence digest existed have nothing to compare with. That is "cannot tell", never
+          // "changed": a missing stored digest must not be read as a difference.
+          const comparable = typeof stored.evidence?.digest === 'string' && typeof live.delivery.evidence?.digest === 'string';
+          const changed = comparable && live.delivery.evidence.digest !== stored.evidence.digest;
           if (changed) liveChanged += 1;
           await decisions.saveDrift(s.id, {
             version: latest.version,
             checkedAt: nowIso,
+            comparable,
             changed,
             stored: { status: stored.status ?? null, done: stored.done ?? null, total: stored.total ?? null },
             live: { status: live.delivery.status, done: live.delivery.done, total: live.delivery.total },
