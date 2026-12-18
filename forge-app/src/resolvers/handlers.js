@@ -4,15 +4,84 @@ import {
   buildProofPackage,
   buildReceiptCore,
   computeDelivery,
+  MAX_METRIC_ISSUES,
+  buildCountSeries,
   computeOutcome,
   parseISODate,
   parseSeriesCsv,
+  rowsToCsvText,
+  toISODate,
+  validateMetricSource,
 } from '../../../src/engine/index.js';
 import { parseIssueKey, toDeliveryEvidence } from '../jira/adapter.js';
 import { readIssue } from '../jira/client.js';
 
 export const MAX_ISSUES = 50;
 const CHUNK = 5;
+
+
+/**
+ * Builds the outcome series from Jira itself. Runs as the person who asked, so it counts only issues they can see;
+ * the source note says so. Pages through every match and refuses (never truncates) above MAX_METRIC_ISSUES.
+ */
+async function pullMetricSeries({ searchPageRaw, metricSource, asOf }) {
+  if (typeof searchPageRaw !== 'function') return fail('BACKEND_UNAVAILABLE', 'Pulling a metric from Jira is not available.');
+  const v = validateMetricSource(metricSource);
+  if (!v.ok) return fail('METRIC_SOURCE_INVALID', 'The metric source is not valid.', { problems: v.errors });
+  const s = v.source;
+  // Jira reads a bare date as midnight at the START of that day, so the last day is included with an exclusive bound
+  // on the day after. Writing <= "to" would silently drop every issue made on the last day.
+  const dayAfterTo = toISODate(parseISODate(s.to) + 86400000);
+  const jql = `(${s.jql}) AND ${s.dateField} >= "${s.from}" AND ${s.dateField} < "${dayAfterTo}" ORDER BY ${s.dateField} ASC`;
+  const field = s.dateField === 'created' ? 'created' : 'resolutiondate';
+  const dates = [];
+  let token = null;
+  for (let page = 0; page < 60; page += 1) {
+    let res;
+    try {
+      res = await searchPageRaw(jql, token, field);
+    } catch (e) {
+      return fail('JIRA_UNREACHABLE', 'Jira could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
+    }
+    let body = null;
+    try {
+      body = JSON.parse(await res.text());
+    } catch {
+      body = null;
+    }
+    if (res.status === 400) return fail('JQL_INVALID', Array.isArray(body?.errorMessages) && body.errorMessages.length ? body.errorMessages.join(' ') : 'Jira rejected the query.');
+    if (res.status === 401 || res.status === 403) return fail('JIRA_FORBIDDEN', 'You do not have permission to search Jira.');
+    if (res.status !== 200 || !Array.isArray(body?.issues)) return fail('JIRA_ERROR', `Jira answered with status ${res.status}.`);
+    for (const i of body.issues) dates.push(i?.fields?.[field] ?? null);
+    if (dates.length > MAX_METRIC_ISSUES) return fail('METRIC_TOO_LARGE', `More than ${MAX_METRIC_ISSUES} issues match. Narrow the query or the date range.`);
+    if (body.isLast === true || !body.nextPageToken) {
+      token = null;
+      break;
+    }
+    token = body.nextPageToken;
+  }
+  if (token) return fail('METRIC_TOO_LARGE', 'The query has too many pages to read. Narrow the query or the date range.');
+  const built = buildCountSeries({ dates, source: s, asOf });
+  if (!built.ok) return fail('METRIC_SERIES_INVALID', built.errors[0], { problems: built.errors });
+  const csvText = rowsToCsvText(built.rows);
+  return {
+    ok: true,
+    csvText,
+    dataSource: {
+      type: s.type,
+      jql: s.jql,
+      dateField: s.dateField,
+      bucket: s.bucket,
+      from: s.from,
+      to: s.to,
+      issuesMatched: built.issuesMatched,
+      issuesCounted: built.issuesCounted,
+      periods: built.rows.length,
+      lastPeriod: built.rows[built.rows.length - 1].date,
+      note: 'Counted by Jira as the person who ran it, so issues they cannot see are not in the count. The last incomplete period is left out.',
+    },
+  };
+}
 
 /** Integration gates that are deliberately not built yet. Reported as such, never mocked. */
 export const INTEGRATION_GATES = Object.freeze([
@@ -59,7 +128,7 @@ async function readAll(fetchIssueRaw, keys) {
  * Builds resolver handlers around injected I/O so they can be tested without Forge.
  * @param {{fetchIssueRaw:(key:string)=>Promise<{status:number,text:()=>Promise<string>}>, now?:()=>Date}} deps
  */
-export function createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, goalCache = null, goalRetryDelayMs, now = () => new Date() }) {
+export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw = null, requestGraph, goalCache = null, goalRetryDelayMs, now = () => new Date() }) {
   return {
     /** Real Jira read of one issue for display. */
     async getIssue({ key } = {}) {
@@ -93,8 +162,18 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, g
       return { ok: true, rowCount: parsed.rowCount, hash: parsed.hash, first: parsed.rows[0], last: parsed.rows[parsed.rows.length - 1] };
     },
 
+    /** Builds the outcome series from Jira and shows it, without scoring anything. */
+    async pullMetric({ metricSource, asOf } = {}) {
+      const asOfDate = asOf ?? now().toISOString().slice(0, 10);
+      const m = await pullMetricSeries({ searchPageRaw, metricSource, asOf: asOfDate });
+      if (!m.ok) return m;
+      const parsed = parseSeriesCsv(m.csvText);
+      if (parsed.errors.length) return fail('CSV_INVALID', parsed.errors[0], { problems: parsed.errors });
+      return { ok: true, dataSource: m.dataSource, rows: parsed.rows, hash: parsed.hash, rowCount: parsed.rowCount };
+    },
+
     /** Full receipt preview. Not stored, not versioned, not published. */
-    async previewReceipt({ contract, contractDate, subject, keys, csvText, asOf } = {}) {
+    async previewReceipt({ contract, contractDate, subject, keys, csvText, metricSource, asOf } = {}) {
       const asOfDate = asOf ?? now().toISOString().slice(0, 10);
       if (!subject || typeof subject.id !== 'string' || subject.id.trim() === '' || typeof subject.name !== 'string' || subject.name.trim() === '') {
         return fail('SUBJECT_MISSING', 'Give the contract an id and a name.');
@@ -102,7 +181,15 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, g
       const k = validateKeys(keys);
       if (!k.ok) return k;
 
-      const csv = parseSeriesCsv(csvText);
+      let dataSource = null;
+      let seriesText = csvText;
+      if (metricSource) {
+        const m = await pullMetricSeries({ searchPageRaw, metricSource, asOf: asOfDate });
+        if (!m.ok) return m;
+        seriesText = m.csvText;
+        dataSource = m.dataSource;
+      }
+      const csv = parseSeriesCsv(seriesText);
       if (csv.errors.length) return fail('CSV_INVALID', `The CSV has ${csv.errors.length} problem(s).`, { problems: csv.errors });
 
       const results = await readAll(fetchIssueRaw, k.keys);
@@ -119,7 +206,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, g
           outcome,
           dataset: { hash: csv.hash, rowCount: csv.rowCount },
         });
-        return { ok: true, preview: true, persisted: false, receipt, warnings: evidence.warnings };
+        return { ok: true, preview: true, persisted: false, receipt, dataSource, warnings: evidence.warnings };
       } catch (e) {
         if (e instanceof ContractError) return fail('CONTRACT_INVALID', e.message, { problems: e.errors });
         throw e;
@@ -131,7 +218,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, g
      * versions: [{ approvedAt, contract }] in the order they were approved. Version numbers are assigned here.
      * Approval and recording times are inputs. They are reported as supplied and are not proven true.
      */
-    async previewAmendedReceipt({ subject, versions, contractDate, keys, csvText, asOf, dataRecordedAt, previousProofDigest } = {}) {
+    async previewAmendedReceipt({ subject, versions, contractDate, keys, csvText, metricSource, asOf, dataRecordedAt, previousProofDigest } = {}) {
       const asOfDate = asOf ?? now().toISOString().slice(0, 10);
       if (!subject || typeof subject.id !== 'string' || subject.id.trim() === '' || typeof subject.name !== 'string' || subject.name.trim() === '') {
         return fail('SUBJECT_MISSING', 'Give the contract an id and a name.');
@@ -142,7 +229,15 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, g
       const k = validateKeys(keys);
       if (!k.ok) return k;
 
-      const csv = parseSeriesCsv(csvText);
+      let dataSource = null;
+      let seriesText = csvText;
+      if (metricSource) {
+        const m = await pullMetricSeries({ searchPageRaw, metricSource, asOf: asOfDate });
+        if (!m.ok) return m;
+        seriesText = m.csvText;
+        dataSource = m.dataSource;
+      }
+      const csv = parseSeriesCsv(seriesText);
       if (csv.errors.length) return fail('CSV_INVALID', `The CSV has ${csv.errors.length} problem(s).`, { problems: csv.errors });
 
       const results = await readAll(fetchIssueRaw, k.keys);
@@ -160,7 +255,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, g
           dataRecordedAt: dataRecordedAt || null,
           previousProofDigest: previousProofDigest || null,
         });
-        return { ok: true, preview: true, persisted: false, receipt: proof.receipt, proof, warnings: evidence.warnings };
+        return { ok: true, preview: true, persisted: false, receipt: proof.receipt, proof, dataSource, warnings: evidence.warnings };
       } catch (e) {
         if (e instanceof ContractError) return fail('CONTRACT_INVALID', e.message, { problems: e.errors });
         throw e;

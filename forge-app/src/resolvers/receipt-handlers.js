@@ -52,10 +52,16 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
         const saved = await store.append(r.receipt, now().toISOString(), r.proof ?? null);
         if (!saved.ok && saved.error?.retryable && attempt < 2) continue;
         if (!saved.ok) return saved;
+        // Remember where pulled data came from, beside the new version. A failure here never undoes the save.
+        let sourceWarning = [];
+        if (saved.created && r.dataSource && typeof store.putDataSource === 'function') {
+          const put = await store.putDataSource(subject, saved.receipt.version, { ...r.dataSource, datasetHash: r.receipt?.dataset?.hash ?? null }, now().toISOString());
+          if (!put.ok) sourceWarning = ['The receipt is saved, but the note of where its data came from could not be stored.'];
+        }
         // The digest of the proof actually stored. When nothing new was stored, that is the existing version's proof,
         // which may come from a save that landed after this one started.
         const proofDigest = saved.proofDigest ?? (saved.created ? r.proof?.digests?.proof ?? null : null);
-        return { ok: true, created: saved.created, receipt: saved.receipt, proofDigest, warnings: [...(r.warnings ?? []), ...(saved.warnings ?? [])] };
+        return { ok: true, created: saved.created, receipt: saved.receipt, proofDigest, warnings: [...(r.warnings ?? []), ...(saved.warnings ?? []), ...sourceWarning] };
       }
       return fail('VERSION_CONFLICT', 'Other saves kept landing first. Try again.');
     },
@@ -160,7 +166,10 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
       if (h.receipts.length === 0) return fail('NOT_FOUND', `Version ${version} does not exist.`);
       const gate = await checkAccess(canViewIssues, h.linked);
       if (!gate.ok) return gate;
-      return store.getVersion(subjectOf(subjectId), version);
+      const v = await store.getVersion(subjectOf(subjectId), version);
+      if (!v.ok || typeof store.getDataSource !== 'function') return v;
+      const ds = await store.getDataSource(subjectOf(subjectId), version);
+      return { ...v, dataSource: ds.ok ? ds.dataSource : null };
     },
   };
 }
