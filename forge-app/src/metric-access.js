@@ -6,7 +6,9 @@
  * less is refused, and so is one who sees more, because over-refusing is safe and over-showing is not.
  * Which issues differ is never said.
  */
-const MAX_SOURCES = 5;
+// Each distinct source is one Jira search as the reader. Twenty covers a long history of amendments; past that the check
+// fails closed rather than slowly.
+const MAX_SOURCES = 20;
 // Pull failures that mean "this reader cannot see what the query matches". Anything else means the check itself failed.
 const NOT_VISIBLE = new Set(['JQL_INVALID', 'JIRA_FORBIDDEN', 'METRIC_SERIES_INVALID', 'METRIC_SOURCE_INVALID']);
 

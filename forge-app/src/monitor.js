@@ -20,7 +20,13 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
   let liveChecked = 0;
   let liveChanged = 0;
   let liveUnreadable = 0;
-  for (const s of list.subjects.slice(0, maxContracts)) {
+  // Past the per-run limit the window moves each run, so every contract is reached over time instead of the first ones
+  // being checked forever. The offset comes from the clock, so it needs no stored state.
+  const all = list.subjects;
+  const runIndex = Math.floor(now().getTime() / 3600000);
+  const offset = all.length > maxContracts ? (runIndex * maxContracts) % all.length : 0;
+  const window = all.length > maxContracts ? [...all.slice(offset), ...all.slice(0, offset)].slice(0, maxContracts) : all;
+  for (const s of window) {
     if (Date.now() - started > budgetMs) break;
     checked += 1;
     const h = await store.history({ type: 'contract', id: s.id });

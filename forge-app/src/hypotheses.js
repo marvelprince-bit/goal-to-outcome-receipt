@@ -8,6 +8,7 @@
  * nothing usable, the deterministic investigation stands on its own. Nothing here writes to Jira or to a receipt.
  */
 import { createHash } from 'node:crypto';
+import { groundingProblem } from './hypothesis-grounding.js';
 
 export const HYPOTHESIS_SCHEMA = 'outcome-hypotheses/1';
 export const MODEL = 'claude-sonnet-5-5';
@@ -53,9 +54,11 @@ export const SYSTEM_PROMPT = [
   `Never use these words or phrases, in any field: ${AVOID_WORDS}.`,
   'The test and the evidence are plain descriptions of what to compare (for example "plot the earlier periods and compare them with the observed value"), never an instruction to approve, change or mark anything.',
   'Cite the ids of the findings each hypothesis rests on in basedOn. Use only ids that appear in the data.',
-  'Do not use any number that is not in the data. Do not invent facts about the business, customers, people or systems.',
+  'Do not use any number that is not in the data, and keep each number in its own role: the baseline is the starting level, the target is what was promised, the observed value is what was measured. Describe movement in the direction the data shows. Do not name dates, months, years, people, products or events that are not in the data, and do not invent facts about the business, customers or systems. Stay with the findings you cite.',
   `Respond only by calling the ${TOOL} tool.`,
 ].join(' ');
+
+export const PROMPT_STAMP = createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 12);
 
 export const TOOL_DEF = {
   type: 'function',
@@ -99,6 +102,8 @@ export function validateHypotheses(raw, inv) {
   const list = Array.isArray(raw?.hypotheses) ? raw.hypotheses : [];
   const accepted = [];
   const rejected = [];
+  // An empty, missing or malformed answer is a failure to repair, not a clean result.
+  if (list.length === 0) rejected.push('the answer was empty or not in the requested format');
   const seen = new Set();
   for (const h of list) {
     const bad = (why) => rejected.push(why);
@@ -112,6 +117,8 @@ export function validateHypotheses(raw, inv) {
     if (!TENTATIVE.test(statement)) { bad('not written as tentative'); continue; }
     if ((text.match(NUMBER) ?? []).some((n) => !allowed.has(n) && !allowed.has(String(Number(n))))) { bad('uses a number that is not in the evidence'); continue; }
     if (/https?:\/\/|<[a-z]/i.test(text)) { bad('contains a link or markup'); continue; }
+    const ground = groundingProblem(h, inv, accepted.map((a) => a.statement));
+    if (ground) { bad(ground); continue; }
     const key = statement.trim().toLowerCase();
     if (seen.has(key)) { bad('duplicate'); continue; }
     seen.add(key);
@@ -164,7 +171,8 @@ export async function generateHypotheses({ inv, llm, kv, listModels = null, now 
   const none = (state, note, diagnostic) => ({ ok: true, state, hypotheses: [], note, model: null, rejected: 0, ...(diagnostic ? { diagnostic } : {}) });
   if (typeof llm !== 'function') return none('disabled', 'AI hypotheses are not enabled for this installation. The investigation above does not depend on them.');
   const t = now();
-  const cacheKey = `llm:hyp:${inv.digest}`;
+  // The key includes a stamp of the instructions, so improving them never leaves an answer written under older ones.
+  const cacheKey = `llm:hyp:${PROMPT_STAMP}:${inv.digest}`;
   try {
     const cached = await kv.get(cacheKey);
     if (cached && cached.schema === HYPOTHESIS_SCHEMA) return { ok: true, state: 'cached', ...cached.result };
