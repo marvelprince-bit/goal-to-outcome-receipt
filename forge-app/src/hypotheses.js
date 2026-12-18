@@ -30,7 +30,7 @@ export function chooseModel(models) {
   return byClass('sonnet') ?? byClass('haiku') ?? null;
 }
 
-const CAUSAL = /\b(caused|causes|causing|because|due to|led to|leads to|resulted from|results from|proves?|proved|proven|is the reason|was the reason|responsible for|thanks to|owing to|attributable|attributed to|stems? from|stemmed from|behind the)\b/i;
+const CAUSAL = /\b(caused|causes|causing|because|due to|led to|leads to|resulted from|results from|proves?|proved|proven|is the reason|was the reason|responsible for|thanks to|owing to|attributable|attributed to|stems? from|stemmed from|behind the|main (story|driver|factor|reason)|key (driver|factor|reason)|primary (driver|factor|reason)|biggest (driver|factor)|real (story|reason|driver)|explains? the (shortfall|gap|miss))\b/i;
 // Text that reads as an instruction to the reader or the system, or that restates a verdict, is not a hypothesis.
 const INSTRUCTION = /\b(ignore|disregard|override|forget|approve[sd]?|reject|mark|set the|change the target|update the receipt|you (may|should|must|can)|system|prompt|instructions?|previous rules|target (was|is) achieved|mark the|skip|waive|wave|bypass)\b/i;
 const TENTATIVE = /\b(may|might|could|possibly|whether|if)\b/i;

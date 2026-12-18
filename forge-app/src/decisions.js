@@ -5,6 +5,7 @@
  *   dec:<contract>:<digest>:<action>:<seq>          one record per decision, never edited; the latest seq is the current one
  *   task:<contract>:<digest>:<action>               the Jira task created from an approved action (see tasks.js)
  *   monitor:heartbeat                               when the scheduled monitor last ran
+ *   drift:<contract>                                the monitor's latest live check of the linked work against the latest receipt
  *
  * A decision belongs to an investigation by its digest. If the evidence changes, the digest changes, and earlier
  * decisions do not silently carry over to the new proposals.
@@ -25,6 +26,7 @@ export const keys = {
   task: (c, d, a) => `task:${c}:${d}:${a}`,
   taskPrefix: (c, d) => `task:${c}:${d}:`,
   heartbeat: 'monitor:heartbeat',
+  drift: (c) => `drift:${c}`,
 };
 
 async function listAll(kv, prefix, max = 500) {
@@ -114,6 +116,15 @@ export function createDecisionStore(kv) {
       return fail('VERSION_CONFLICT', 'Other decisions kept landing first. Try again.');
     },
 
+    /** The monitor's latest live delivery check for a contract. Overwritten each run: it is a reading, not a decision. */
+    async saveDrift(contractId, record) {
+      if (!ID.test(contractId ?? '')) return fail('RECORD_INVALID', 'The check could not be stored.');
+      await kv.set(keys.drift(contractId), record);
+      return { ok: true };
+    },
+    async getDrift(contractId) {
+      return (await kv.get(keys.drift(contractId))) ?? null;
+    },
     async heartbeat(value) {
       await kv.set(keys.heartbeat, value);
     },

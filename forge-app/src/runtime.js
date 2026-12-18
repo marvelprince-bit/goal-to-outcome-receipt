@@ -5,6 +5,7 @@ import { createReceiptHandlers } from './resolvers/receipt-handlers.js';
 import { createReceiptStore } from './storage/receipt-store.js';
 import { createForgeKv } from './storage/forge-kv.js';
 import { createDecisionStore } from './decisions.js';
+import { createSealStore } from './seals.js';
 import { createDecisionHandlers } from './resolvers/decision-handlers.js';
 import { monitorTick } from './monitor.js';
 
@@ -56,6 +57,7 @@ const listModels = async () => (await import('@forge/llm')).list();
 export const hypothesize = (inv) => generateHypotheses({ inv, llm, kv, listModels });
 export const receipts = createReceiptHandlers({
   hypothesize,
+  seals: createSealStore(kv),
   preview: (payload) => base.previewAmendedReceipt(payload),
   store,
   canViewIssues,
@@ -84,4 +86,9 @@ export const jiraWrite = {
 export const decisions = createDecisionStore(kv);
 export const decisionHandlers = createDecisionHandlers({ store, decisions, kv, canViewIssues, jira: jiraWrite });
 // Scheduled monitor: no user, no Jira, no model. Reads saved receipts and records investigations.
-export const runMonitor = () => monitorTick({ store, decisions });
+// Read only, as the app (there is no user in a scheduled run). It is only used to report that linked work changed.
+const fetchIssueAsApp = (key) =>
+  api.asApp().requestJira(route`/rest/api/3/issue/${key}?fields=summary,status,issuetype,resolution,created,duedate,parent`, { headers: { Accept: 'application/json' } });
+const baseAsApp = createHandlers({ fetchIssueRaw: fetchIssueAsApp });
+const readLive = (keys) => baseAsApp.getDeliveryEvidence({ keys, contractDate: '2000-01-01', asOf: new Date().toISOString().slice(0, 10) });
+export const runMonitor = () => monitorTick({ store, decisions, readLive });
