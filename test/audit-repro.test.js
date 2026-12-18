@@ -40,3 +40,18 @@ describe('audit repro', () => {
     assert.equal(r.ok, false);
   });
 });
+
+import { promiseBreak } from '../forge-app/src/storage/receipt-store.js';
+describe('promise continuity details', () => {
+  const rec = (versions) => ({ commitments: { versions } });
+  const c = (extra = {}) => ({ direction: 'increase', cadence: 'monthly', baseline: { start: '2026-01-01', end: '2026-03-31' }, observation: { start: '2026-04-01', end: '2026-06-30' }, target: { value: 75 }, ...extra });
+  it('a change of the allowed share of missing data is a change of promise', () => {
+    assert.match(promiseBreak(rec([{ approvedAt: 'a', contract: c() }]), rec([{ approvedAt: 'a', contract: c({ maxMissingRatio: 0.5 }) }])) ?? '', /maxMissingRatio/);
+  });
+  it('the refusal names what changed', () => {
+    assert.match(promiseBreak(rec([{ approvedAt: 'a', contract: c() }]), rec([{ approvedAt: 'a', contract: c({ target: { value: 80 } }) }])), /target 75 to 80/);
+  });
+  it('labels, empty fields and the same values written differently are not a change', () => {
+    assert.equal(promiseBreak(rec([{ approvedAt: 'a', contract: c({ baseline: { start: '2026-01-01', end: '2026-03-31', value: null } }) }]), rec([{ approvedAt: 'a', contract: c({ name: 'x' }) }])), null);
+  });
+});
