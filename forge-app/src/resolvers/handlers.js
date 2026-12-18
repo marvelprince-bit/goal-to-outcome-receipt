@@ -24,6 +24,24 @@ const CHUNK = 5;
  * Builds the outcome series from Jira itself. Runs as the person who asked, so it counts only issues they can see;
  * the source note says so. Pages through every match and refuses (never truncates) above MAX_METRIC_ISSUES.
  */
+const FUTURE_SLACK_MS = 5 * 60 * 1000;
+/** A receipt reports what has been observed, so nothing it states can lie in the future. Returns a problem list. */
+function futureProblems({ nowMs, asOf, approvals = [], dataRecordedAt = null }) {
+  const problems = [];
+  const asOfMs = parseISODate(asOf);
+  // One day of slack: someone ahead of UTC may already be on tomorrow's date.
+  if (asOfMs !== null && asOfMs > nowMs + 86400000) problems.push(`asOf ${asOf} is in the future. A receipt can only be evaluated as of today or earlier.`);
+  approvals.forEach((a, i) => {
+    const ms = typeof a === 'string' ? Date.parse(a) : NaN;
+    if (!Number.isNaN(ms) && ms > nowMs + FUTURE_SLACK_MS) problems.push(`Version ${i + 1} approvedAt ${a} is in the future.`);
+  });
+  if (typeof dataRecordedAt === 'string') {
+    const ms = Date.parse(dataRecordedAt);
+    if (!Number.isNaN(ms) && ms > nowMs + FUTURE_SLACK_MS) problems.push(`dataRecordedAt ${dataRecordedAt} is in the future.`);
+  }
+  return problems;
+}
+
 async function pullMetricSeries({ searchPageRaw, metricSource, asOf }) {
   if (typeof searchPageRaw !== 'function') return fail('BACKEND_UNAVAILABLE', 'Pulling a metric from Jira is not available.');
   const v = validateMetricSource(metricSource);
@@ -181,6 +199,8 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
       }
       const k = validateKeys(keys);
       if (!k.ok) return k;
+      const future = futureProblems({ nowMs: now().getTime(), asOf: asOfDate });
+      if (future.length) return fail('DATE_IN_FUTURE', future[0], { problems: future });
 
       let dataSource = null;
       let seriesText = csvText;
@@ -229,6 +249,8 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
       }
       const k = validateKeys(keys);
       if (!k.ok) return k;
+      const future = futureProblems({ nowMs: now().getTime(), asOf: asOfDate, approvals: versions.map((v) => v?.approvedAt), dataRecordedAt });
+      if (future.length) return fail('DATE_IN_FUTURE', future[0], { problems: future });
 
       let dataSource = null;
       let seriesText = csvText;
