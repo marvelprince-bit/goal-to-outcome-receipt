@@ -294,7 +294,7 @@ export function createReceiptStore(kv) {
      * An optional proof package is stored beside the version. It is written first, so a crash leaves at worst an
      * orphan proof, never a version without one.
      */
-    async append(core, nowIso, proof = null) {
+    async append(core, nowIso, proof = null, source = null) {
       const s = validateSubject(core?.subject);
       if (!s.ok) return s;
       let stored;
@@ -318,7 +318,9 @@ export function createReceiptStore(kv) {
             return fail('VERSION_CONFLICT', 'Another save landed first. Recompute against the latest version and try again.', { retryable: true });
           }
         }
-        stored = sealReceipt(receipt);
+        // Where the outcome numbers came from, when the app pulled them from Jira, is stored INSIDE the record, so the
+        // seal covers it: changing the query or its details later makes the version fail verification.
+        stored = sealReceipt(source && typeof source === 'object' ? { ...receipt, dataSource: plain(source) } : receipt);
         const record = proof ? { ...stored, proofPackage: plain(proof) } : stored;
         // Forge storage holds at most 240 KiB per value. Refuse clearly before the write, with room to spare.
         if (Buffer.byteLength(JSON.stringify(record), 'utf8') > MAX_RECORD_BYTES) {
@@ -375,16 +377,25 @@ export function createReceiptStore(kv) {
       }
     },
 
-    /** The recorded source of a version's data, or null. Reports whether it matches the version's own data fingerprint. */
+    /**
+     * The source of a version's data, or null. A source saved from v40 on lives inside the sealed record: if it was
+     * changed, the version fails verification, and it is reported as sealed. A source saved before that is a loose note
+     * beside the version: it is shown as a note, never as verified. Both are checked against the version's own data
+     * fingerprint.
+     */
     async getDataSource(subjectInput, version) {
       const s = validateSubject(subjectInput);
       if (!s.ok) return s;
       try {
-        const rec = await kv.get(sourceKey(s.subject, version));
         const record = await kv.get(versionKey(s.subject, version));
-        if (rec === undefined) return { ok: true, dataSource: null };
         const hash = record?.dataset?.hash ?? null;
-        return { ok: true, dataSource: { ...rec, matchesReceipt: typeof rec.datasetHash === 'string' && rec.datasetHash === hash } };
+        if (record?.dataSource && typeof record.dataSource === 'object') {
+          const sealOk = typeof record.seal === 'string' && sealOf(record) === record.seal;
+          return { ok: true, dataSource: { ...plain(record.dataSource), sealed: true, matchesReceipt: sealOk && typeof record.dataSource.datasetHash === 'string' && record.dataSource.datasetHash === hash } };
+        }
+        const rec = await kv.get(sourceKey(s.subject, version));
+        if (rec === undefined) return { ok: true, dataSource: null };
+        return { ok: true, dataSource: { ...rec, sealed: false, matchesReceipt: typeof rec.datasetHash === 'string' && rec.datasetHash === hash } };
       } catch (e) {
         return fail('STORAGE_UNAVAILABLE', 'Receipt storage could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
       }
@@ -529,6 +540,7 @@ export function createReceiptStore(kv) {
         const proofsRaw = [];
         const integrity = [];
         const proofs = [];
+        const sources = [];
         let previousDigest = null;
         for (let n = 1; n <= latest; n += 1) {
           const record = await kv.get(versionKey(s.subject, n));
@@ -540,6 +552,12 @@ export function createReceiptStore(kv) {
           }
           const r = receiptOf(record);
           receipts.push(r);
+          // A source sealed in the record, or (versions saved before sealing) the loose note beside it.
+          if (record.dataSource && typeof record.dataSource === 'object') sources.push({ version: n, sealed: true, ...plain(record.dataSource) });
+          else {
+            const loose = await kv.get(sourceKey(s.subject, n));
+            if (loose && typeof loose === 'object') sources.push({ version: n, sealed: false, ...plain(loose) });
+          }
           const proof = await proofFor(s.subject, n, record);
           const v = assessReceipt(record, proof);
           const problems = [...v.problems];
@@ -550,7 +568,7 @@ export function createReceiptStore(kv) {
           proofs.push({ version: n, ...pc });
           previousDigest = proof?.digests?.proof ?? null;
         }
-        return { ok: true, receipts, integrity, proofs, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok) };
+        return { ok: true, receipts, integrity, proofs, sources, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok) };
       } catch (e) {
         return fail('STORAGE_UNAVAILABLE', 'Receipt storage could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
       }
