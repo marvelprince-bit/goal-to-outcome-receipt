@@ -1,3 +1,4 @@
+import { MAX_SOURCES, sourceIdentity } from '../source-limit.js';
 import { createHash } from 'node:crypto';
 import { buildHeadline, canonicalJson, ENGINE_ID, nextReceiptVersion, PRIOR_ENGINE_IDS, verifyAmendedReceipt, verifyProofPackage } from '../../../src/engine/index.js';
 
@@ -183,13 +184,34 @@ function promiseOf(receipt) {
  * could simply present a different target as if it had always been the promise, with no amendment recorded.
  * Returns null when the new receipt continues the old one, otherwise a message.
  */
+// What a promise is: the direction, windows, baseline, target and the data rules. Labels and formatting are not part of it,
+// and a field left empty is the same as a field left out, so a re-save by a later app version is not mistaken for a change.
+const describeSource = (x) => (x && typeof x === 'object' && x.jql ? `a Jira query (${x.jql})` : 'data entered as CSV');
+/** Whether two versions' data sources differ: Jira against CSV, or a different query or window. */
+function sourceChanged(was, now) {
+  const q = (x) => (x && typeof x === 'object' && x.jql ? JSON.stringify([x.jql, x.dateField, x.bucket, x.from, x.to]) : 'csv');
+  return q(was) !== q(now);
+}
+
+function promiseKey(c) {
+  if (!c || typeof c !== 'object') return 'null';
+  const v = (x) => (x === undefined || x === null || x === '' ? null : x);
+  const t = c.target && typeof c.target === 'object' ? c.target.value : c.target;
+  return canonicalJson({
+    direction: v(c.direction), cadence: v(c.cadence),
+    baseline: { start: v(c.baseline?.start), end: v(c.baseline?.end), value: v(c.baseline?.value) },
+    observation: { start: v(c.observation?.start), end: v(c.observation?.end) },
+    target: v(t), minPoints: v(c.minPoints), maxMissing: v(c.maxMissing),
+  });
+}
+
 export function promiseBreak(previous, next) {
   if (!previous) return null;
   const was = promiseOf(previous);
   const now = promiseOf(next);
   if (now.length < was.length) return `The saved receipt records ${was.length} contract version${was.length === 1 ? '' : 's'}; this save states only ${now.length}. An amendment cannot be removed.`;
   for (let i = 0; i < was.length; i += 1) {
-    if (canonicalJson(was[i].contract) !== canonicalJson(now[i].contract)) {
+    if (promiseKey(was[i].contract) !== promiseKey(now[i].contract)) {
       return i === 0
         ? 'This save changes the original promise. The original contract of a saved receipt cannot be replaced: keep it as version 1 and add the new contract as a later version, so the change is recorded as an amendment.'
         : `This save changes contract version ${i + 1}, which the saved receipt already records. Earlier versions cannot be edited; add a new later version instead.`;
@@ -201,7 +223,8 @@ export function promiseBreak(previous, next) {
   return null;
 }
 
-export function createReceiptStore(kv) {
+// `legacyNoPromiseCheck` reproduces app versions before 2026-12-18, which saved without the promise check. Tests only.
+export function createReceiptStore(kv, { legacyNoPromiseCheck = false } = {}) {
   /** A version's proof: embedded in the record, or (legacy) stored beside it. */
   async function proofFor(subject, n, record) {
     if (record && record.proofPackage) return record.proofPackage;
@@ -333,10 +356,11 @@ export function createReceiptStore(kv) {
       const s = validateSubject(core?.subject);
       if (!s.ok) return s;
       let stored;
+      let provenance = null;
       try {
         const cur = await resolveLatest(s.subject);
         if (!cur.ok) return cur;
-        const broken = promiseBreak(cur.latest, core);
+        const broken = legacyNoPromiseCheck ? null : promiseBreak(cur.latest, core);
         if (broken) return fail('PROMISE_CHANGED', broken);
         const { receipt, created } = nextReceiptVersion(cur.latest ? [cur.latest] : [], core, nowIso);
         // Nothing new: report the proof that is actually stored, which may come from a save that landed first. Also
@@ -349,10 +373,7 @@ export function createReceiptStore(kv) {
           // version, say so: the saved version keeps its original source and the new one is not recorded.
           const sealedSource = cur.latest.dataSource ?? null;
           const note = [];
-          if (source && typeof source === 'object') {
-            const q = (x) => JSON.stringify([x?.jql, x?.dateField, x?.bucket, x?.from, x?.to]);
-            if (!sealedSource || q(sealedSource) !== q(source)) note.push('The data source differs from the one recorded in the saved version. The counts are identical, so no new version was made and the recorded source is unchanged.');
-          }
+          if (sourceChanged(sealedSource, source)) note.push(`The data now comes from ${describeSource(source)}, but the saved version records ${describeSource(sealedSource)}. The numbers are identical, so no new version was made and the recorded source is unchanged.`);
           const warn = [...relink, ...note];
           return warn.length ? { ...same, warnings: warn } : same;
         }
@@ -362,6 +383,23 @@ export function createReceiptStore(kv) {
           const expected = cur.latestProof?.digests?.proof ?? null;
           if ((proof.inputs?.previousProofDigest ?? null) !== expected) {
             return fail('VERSION_CONFLICT', 'Another save landed first. Recompute against the latest version and try again.', { retryable: true });
+          }
+        }
+        // A change of data source between versions is recorded in each version and reported, never silent.
+        if (cur.latest && sourceChanged(cur.latest.dataSource ?? null, source)) {
+          provenance = `The outcome data for this version comes from ${describeSource(source)}; version ${cur.latest.version} used ${describeSource(cur.latest.dataSource ?? null)}. Each version keeps its own source.`;
+        }
+        // Each distinct Jira source is re-checked as the reader whenever the history is opened. Refuse the one that would
+        // take the history past what one request can check, so the history never becomes unreadable.
+        if (source && typeof source === 'object' && cur.latest) {
+          const ids = new Set([sourceIdentity(source)]);
+          for (let n = 1; n <= cur.latest.version; n += 1) {
+            const rec = await kv.get(versionKey(s.subject, n));
+            const src = rec?.dataSource ?? (await kv.get(sourceKey(s.subject, n)));
+            if (src && typeof src === 'object') ids.add(sourceIdentity(src));
+          }
+          if (ids.size > MAX_SOURCES) {
+            return fail('TOO_MANY_SOURCES', `This contract already has ${MAX_SOURCES} versions counted from Jira, the most whose access can be re-checked when it is opened. Nothing was saved. Start a new contract id for later results.`);
           }
         }
         // Where the outcome numbers came from, when the app pulled them from Jira, is stored INSIDE the record, so the
@@ -407,6 +445,7 @@ export function createReceiptStore(kv) {
         warnings.unshift('Saved, but the index update failed. It is repaired automatically on the next save.');
       }
       const proofDigest = proof?.digests?.proof ?? null;
+      if (provenance) warnings.push(provenance);
       return warnings.length ? { ok: true, receipt: stored, created: true, proofDigest, warnings } : { ok: true, receipt: stored, created: true, proofDigest };
     },
 
@@ -588,12 +627,14 @@ export function createReceiptStore(kv) {
         const proofs = [];
         const sources = [];
         let previousDigest = null;
+        let previousReceipt = null;
         for (let n = 1; n <= latest; n += 1) {
           const record = await kv.get(versionKey(s.subject, n));
           if (record === undefined) {
             integrity.push({ version: n, ok: false, problems: ['Version is missing.'] });
             proofs.push({ version: n, present: false, ok: false, digest: null, problems: ['Version is missing.'] });
             previousDigest = null;
+            previousReceipt = null;
             continue;
           }
           const r = receiptOf(record);
@@ -608,13 +649,18 @@ export function createReceiptStore(kv) {
           const v = assessReceipt(record, proof);
           const problems = [...v.problems];
           if (n > 1 && (r.supersedes ?? null) !== `${s.subject.type}:${s.subject.id}:v${n - 1}`) problems.push('Supersedes link is broken.');
+          // Each version must keep every promise the version before it recorded. A version saved before this rule existed
+          // that replaced or edited an earlier promise is reported here, so it is never shown as verified.
+          const rewritten = previousReceipt ? promiseBreak(previousReceipt, r) : null;
+          if (rewritten) problems.push(`PROMISE_REWRITTEN: version ${n} changes or drops a promise that version ${n - 1} recorded, without recording an amendment.`);
+          previousReceipt = r;
           integrity.push({ version: n, ok: problems.length === 0, problems, legacy: v.legacy, notes: v.notes });
           proofsRaw.push(proof);
           const pc = checkStoredProof(r, proof, previousDigest, { legacy: v.legacy });
           proofs.push({ version: n, ...pc });
           previousDigest = proof?.digests?.proof ?? null;
         }
-        return { ok: true, receipts, integrity, proofs, sources, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok) };
+        return { ok: true, receipts, integrity, proofs, sources, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok), chainVerified: integrity.length > 0 && integrity.every((i) => i.ok) && proofs.every((p) => p.ok === true) };
       } catch (e) {
         return fail('STORAGE_UNAVAILABLE', 'Receipt storage could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
       }
