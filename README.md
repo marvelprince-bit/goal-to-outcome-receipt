@@ -77,7 +77,7 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 
 ## Tests
 
-365 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
+379 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
 
 ## Not built, and not claimed
 
@@ -96,3 +96,7 @@ demo/            demo scenarios, CSV files and a sample proof
 docs/            storage and integrity design
 tools/           proof verifier, fixture and demo generators, UI harness
 ```
+
+## Pulled outcome data: who can see it, and what is sealed
+
+When the outcome series is counted from a Jira query, the query, range, counts and as-of day are sealed inside the saved version, so changing them in storage fails that version's check. Because the figures come from issues other than the linked work, a reader is shown such a receipt only if running the stored query as that reader reproduces the same data fingerprint. A reader who sees fewer or more issues, or whose check cannot be completed, is not shown it (it fails closed). Limit: the offline proof package does not include the source; provenance is sealed in the stored record. Receipts saved by v39 keep an unsealed note, shown as such.
