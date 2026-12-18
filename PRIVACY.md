@@ -24,7 +24,9 @@ When you save a receipt, it is stored in the app's own Forge storage on your Atl
 
 The app also keeps a short-lived cache of the goal shown next to a work item, keyed by your Atlassian account id, so the goal can still be shown when the goal service is briefly unavailable.
 
-Investigations and decisions are also stored: the investigation's numbers and review actions, and for each decision the Atlassian account id of the person, the time, their choice and an optional note of up to 300 characters. Decisions are never edited, only added to. If a person approves an action and creates a task, the Jira issue key is stored with it. A scheduled monitor runs hourly, reads only this storage and records investigations; it calls neither Jira nor a model.
+Investigations and decisions are also stored: the investigation's numbers and review actions, and for each decision the Atlassian account id of the person, the time, their choice and an optional note of up to 300 characters. Decisions are never edited, only added to. If a person approves an action and creates a task, the Jira issue key is stored with it. A scheduled monitor runs hourly. It reads this storage, records investigations, and re-reads the Jira work that saved receipts link to (status, resolution and dates only, as the app, read only) to record whether that work has changed since the receipt. It calls no model and changes nothing in Jira.
+
+A sealed promise stores only a fingerprint of the contract (not its content), the time, and the Atlassian account id of the person who sealed it.
 
 Creating a task uses the `write:jira-work` scope and runs as the person who clicked, so Jira's own permissions apply. The app never creates or edits Jira work on its own.
 

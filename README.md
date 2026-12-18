@@ -24,7 +24,9 @@ Built for Atlassian Codegeist 2026.
 | **AI hypotheses** | Optional. After a gap investigation, an Atlassian hosted model proposes up to three hypotheses to test. Each must cite real findings, may not state a cause, may not use a number that is not in the evidence, and is shown as untested. Anything that fails those checks is dropped. |
 | **Decision center** | Each proposed action can be approved, rejected or sent back for more investigation by a person. Every decision is kept (who, when, note) and none can be edited. Decisions attach to one investigation digest, so changed evidence never inherits an old approval. |
 | **Approved Jira task** | After approval, one click creates one Jira task as you, labelled `outcome-receipt`, with acceptance criteria and a link back to the investigation digest. It is created once even on repeated clicks, never by the agent or the monitor. Needs the `write:jira-work` scope. |
-| **Hourly monitor** | A scheduled trigger re-verifies saved receipts and records an investigation for any with gaps, so a "Needs attention" list is waiting. It reads the app's own storage only. No Jira call, no model, no receipt changed. |
+| **Hourly monitor** | A scheduled trigger re-verifies saved receipts, records an investigation for any with gaps, and re-reads the Jira work each receipt links to (read only, as the app) to report when delivery has changed since the receipt was saved. A "Needs attention" list is waiting. It calls no model, changes no receipt and no Jira issue. Whether the app can read your projects as itself depends on your site's permissions; if it cannot, it says nothing rather than guessing. |
+| **Sealed promise** | "Seal this promise" stores a fingerprint of the contract with the app's own clock before any result exists. A saved receipt then shows whether the app witnessed the promise before the observation window opened and before the first receipt was stored. It proves the app held that exact promise at that time, not who approved it or when. Unsealed promises are reported as taken as given. |
+| **MCP tools** | The same five read-only actions are exposed through a `rovo:mcp` module, so Rovo Studio agents and (once an admin enables it) outside MCP clients can check a receipt or a success claim. Tools run as the calling user. |
 | **Rovo agent** | "Outcome Receipt Agent" answers "did the onboarding work move retention?" from verified receipts only, and writes honest leadership summaries. |
 
 ## Why the receipts can be trusted
@@ -75,7 +77,7 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 
 ## Tests
 
-325 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including the case it still misses, are in `docs/EVALUATION.md`.
+340 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
 
 ## Not built, and not claimed
 
