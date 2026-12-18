@@ -510,6 +510,84 @@ function PromiseChart({ r }) {
   );
 }
 
+
+/** Metrics at a glance, drawn only from what the receipt already holds: delivery split, progress to target, and how the target moved. */
+function MetricsPanel({ r }) {
+  const d = r.delivery ?? {};
+  const o = r.outcome ?? {};
+  const c = r.commitments;
+  const tv = (t) => (typeof t === 'number' ? t : t?.value);
+  const total = Number(d.total);
+  const done = Number(d.done);
+  const hasDelivery = Number.isFinite(total) && total > 0 && Number.isFinite(done);
+  const open = Number.isFinite(Number(d.open)) ? Number(d.open) : Math.max(0, total - done);
+  const overdue = Math.min(open, Number(d.overdueOpen) || 0);
+  const added = Number(d.addedAfterContract) || 0;
+  const prog = typeof o.progress === 'number' && Number.isFinite(o.progress) ? o.progress : null;
+  const versions = (c?.versions ?? []).map((v) => ({ at: Date.parse(v.approvedAt), target: tv(v.contract?.target), v: v.version })).filter((v) => Number.isFinite(v.at) && typeof v.target === 'number');
+  if (!hasDelivery && prog === null && versions.length < 2) return null;
+  const bar = (frac, color) => `${Math.max(0, Math.min(1, frac)) * 100}%`;
+  const W = 640;
+  let steps = null;
+  if (versions.length >= 2) {
+    const t0 = versions[0].at;
+    const t1 = versions[versions.length - 1].at;
+    const lo = Math.min(...versions.map((v) => v.target));
+    const hi = Math.max(...versions.map((v) => v.target));
+    const pad = (hi - lo || 1) * 0.3;
+    const X = (t) => 40 + (t1 === t0 ? 0 : ((t - t0) / (t1 - t0)) * (W - 100));
+    const Y = (v) => 20 + (1 - (v - (lo - pad)) / (hi - lo + 2 * pad)) * 70;
+    const pts = [];
+    versions.forEach((v, i) => { if (i > 0) pts.push([X(v.at), Y(versions[i - 1].target)]); pts.push([X(v.at), Y(v.target)]); });
+    const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+    steps = (
+      <figure className="metric-card">
+        <figcaption><strong>How the target moved</strong></figcaption>
+        <svg viewBox={`0 0 ${W} 120`} width="100%" role="img" aria-label={`Target by version: ${versions.map((v) => `version ${v.v} ${v.target}`).join(', ')}`}>
+          <path d={path} fill="none" stroke="#c25100" strokeWidth="2.5" />
+          {versions.map((v) => (
+            <g key={v.v}>
+              <circle cx={X(v.at)} cy={Y(v.target)} r="5" fill="#c25100" />
+              <text x={X(v.at)} y={Y(v.target) - 10} textAnchor="middle" fontSize="12" fontWeight="600" fill="#172b4d">{Math.round(v.target * 100) / 100}</text>
+              <text x={X(v.at)} y="112" textAnchor="middle" fontSize="11" fill="#5e6c84">v{v.v}, {new Date(v.at).toISOString().slice(0, 10)}</text>
+            </g>
+          ))}
+        </svg>
+        <p className="note">Each step is an approved amendment. The first value is the original promise.</p>
+      </figure>
+    );
+  }
+  return (
+    <section className="metrics-panel" aria-label="Metrics at a glance">
+      <h4>Metrics at a glance</h4>
+      <div className="metric-grid">
+        {hasDelivery && (
+          <figure className="metric-card">
+            <figcaption><strong>Delivery</strong> {done} of {total} done</figcaption>
+            <div className="stack" role="img" aria-label={`${done} done, ${open - overdue} open, ${overdue} open and overdue, of ${total}`}>
+              <span style={{ width: bar(done / total), background: '#1f845a' }} />
+              <span style={{ width: bar((open - overdue) / total), background: '#7a869a' }} />
+              <span style={{ width: bar(overdue / total), background: '#c9372c' }} />
+            </div>
+            <p className="legend"><i style={{ background: '#1f845a' }} />done <i style={{ background: '#7a869a' }} />open <i style={{ background: '#c9372c' }} />open and overdue</p>
+            {added > 0 && <p className="note">{added} of these {added === 1 ? 'was' : 'were'} added after the promise was made.</p>}
+          </figure>
+        )}
+        {prog !== null && (
+          <figure className="metric-card">
+            <figcaption><strong>Progress to target</strong> {pctText(prog)}</figcaption>
+            <div className="stack" role="img" aria-label={`${pctText(prog)} of the way to the target`}>
+              <span style={{ width: bar(prog), background: prog >= 1 ? '#1f845a' : '#0c66e4' }} />
+            </div>
+            <p className="note">{prog >= 1 ? 'The target was reached.' : 'Share of the movement the target asked for that was observed.'}</p>
+          </figure>
+        )}
+      </div>
+      {steps}
+    </section>
+  );
+}
+
 function ReceiptBody({ r, stamp, warnings }) {
   const d = r.delivery ?? {};
   const o = r.outcome ?? {};
@@ -528,6 +606,7 @@ function ReceiptBody({ r, stamp, warnings }) {
         <p className="note">The outcome verdict is against the current promise. Against the original promise it is {label(drift.originalStatus).toLowerCase()}.</p>
       )}
       <PromiseChart r={r} />
+      <MetricsPanel r={r} />
       {r.commitments && <CommitmentsView c={r.commitments} />}
       {(d.steps?.length || o.steps?.length) ? (
         <>
