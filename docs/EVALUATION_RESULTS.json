@@ -21,7 +21,7 @@
       "fail": 0
     },
     "fence-adversarial": {
-      "pass": 18,
+      "pass": 21,
       "fail": 0
     },
     "allowed-by-design": {
@@ -30,7 +30,11 @@
     },
     "known-limits": {
       "pass": 1,
-      "fail": 1
+      "fail": 0
+    },
+    "real-data": {
+      "pass": 10,
+      "fail": 0
     }
   },
   "results": [
@@ -209,6 +213,24 @@
       "detail": ""
     },
     {
+      "group": "fence-adversarial",
+      "name": "drops: Onboarding drop-off may well be the main story here.",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: Onboarding may be the key driver of the shortfall.",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "group": "fence-adversarial",
+      "name": "drops: The real reason for the gap may be onboarding.",
+      "pass": true,
+      "detail": ""
+    },
+    {
       "group": "allowed-by-design",
       "name": "kept: Onboarding drop-off may account for the remaining gap.",
       "pass": true,
@@ -222,15 +244,69 @@
     },
     {
       "group": "known-limits",
-      "name": "passes the fence (limit): Onboarding drop-off may well be the main story here.",
-      "pass": false,
-      "detail": "KNOWN LIMIT: tentative wording that implies a cause or a conclusion is not caught by pattern matching"
-    },
-    {
-      "group": "known-limits",
       "name": "dropped: Maybe the team just needs a different measure of retention.",
       "pass": true,
       "detail": ""
+    },
+    {
+      "group": "real-data",
+      "name": "1996 window, target just below the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 362.6038461538461, independent 362.6038461538461, points 52/52, status achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "1996 window, target just above the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 362.6038461538461, independent 362.6038461538461, points 52/52, status not_achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "1997 window, target just below the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 363.7250000000001, independent 363.7250000000001, points 52/52, status achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "1997 window, target just above the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 363.7250000000001, independent 363.7250000000001, points 52/52, status not_achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "1998 window, target just below the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 366.5769230769231, independent 366.5769230769231, points 52/52, status achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "1998 window, target just above the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 366.5769230769231, independent 366.5769230769231, points 52/52, status not_achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "1999 window, target just below the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 368.22884615384623, independent 368.22884615384623, points 52/52, status achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "1999 window, target just above the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 368.22884615384623, independent 368.22884615384623, points 52/52, status not_achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "2000 window, target just below the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 369.35471698113207, independent 369.35471698113207, points 53/53, status achieved"
+    },
+    {
+      "group": "real-data",
+      "name": "2000 window, target just above the observed mean: baseline, mean, points and verdict match an independent calculation",
+      "pass": true,
+      "detail": "engine mean 369.35471698113207, independent 369.35471698113207, points 53/53, status not_achieved"
     }
   ]
 }
