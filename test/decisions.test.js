@@ -287,3 +287,27 @@ test('monitor: a receipt saved before the evidence digest existed is "cannot tel
   assert.equal(d.comparable, false);
   assert.ok(real.receipts.length === 1);
 });
+
+test('monitor: compares only the latest receipt\'s issues, not every issue ever linked', async () => {
+  const ALL = ['GTOR-71', 'GTOR-72', 'GTOR-73'];
+  const csv = ['date,value', ...amendmentDemo.rows.map((p) => `${p.date},${p.value}`)].join('\n');
+  const kv = memoryKv();
+  const store = createReceiptStore(kv);
+  const dec = createDecisionStore(kv);
+  const jira = fakeJira(Object.fromEntries(ALL.map((k) => [k, respond(200, jiraIssue(k, { category: 'done', created: '2026-01-10T09:00:00.000+0000' }))])));
+  const base = createHandlers({ fetchIssueRaw: jira });
+  const save = createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store });
+  const common = { subject: { id: 'MULTI-1', name: 'x' }, versions: amendmentDemo.versions.map(({ approvedAt, contract }) => ({ approvedAt, contract })), contractDate: amendmentDemo.contractDate, csvText: csv, asOf: amendmentDemo.asOf, dataRecordedAt: amendmentDemo.dataRecordedAt };
+  assert.equal((await save.saveReceipt({ ...common, keys: ALL })).ok, true);
+  assert.equal((await save.saveReceipt({ ...common, keys: ALL.slice(0, 2) })).ok, true);
+  const h = await store.history({ type: 'contract', id: 'MULTI-1' });
+  assert.equal(h.receipts.length, 2);
+  assert.deepEqual(h.linked.keys, ALL);              // access control still sees every issue ever linked
+  assert.deepEqual(h.latestLinked.keys, ALL.slice(0, 2));
+  const asked = [];
+  const reader = async (keys) => { asked.push([...keys]); return base.getDeliveryEvidence({ keys, contractDate: '2000-01-01', asOf: '2026-12-18' }); };
+  const out = await monitorTick({ store, decisions: dec, readLive: reader });
+  assert.deepEqual(asked[0], ALL.slice(0, 2));
+  assert.equal(out.liveChanged, 0);
+  assert.equal((await dec.getDrift('MULTI-1')).changed, false);
+});
