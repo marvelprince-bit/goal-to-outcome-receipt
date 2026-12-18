@@ -21,8 +21,8 @@ const base0 = createHandlers({ fetchIssueRaw: jira, searchIssuesRaw: search, req
 const base = { ...base0, getIssueGoals: (p) => base0.getIssueGoals(p, { cloudId: '3fba37e9-abbb-4141-b02b-c0c986f2fa6b' }) };
 // A fake model that answers with one good and one bad hypothesis, so the page and the fence are both exercised.
 const fakeLlm = async () => ({ choices: [{ message: { tool_calls: [{ function: { name: 'submit_hypotheses', arguments: JSON.stringify({ hypotheses: [
-  { statement: 'Onboarding drop-off may explain part of the remaining gap.', testToRun: 'Compare onboarding completion for retained and lost customers.', evidenceNeeded: 'Step level onboarding completion data.', basedOn: ['measure'] },
-  { statement: 'The new pricing caused the shortfall.', testToRun: 'Look at pricing.', evidenceNeeded: 'Pricing change dates.', basedOn: ['measure'] },
+  { statement: 'The measure might have been counted differently in the observation window.', testToRun: 'Compare the written definition of the measure used in each window.', evidenceNeeded: 'The definition of the measure for both windows.', basedOn: ['measure'], angle: 'measurement_change', figures: [] },
+  { statement: 'The new pricing caused the shortfall.', testToRun: 'Look at pricing.', evidenceNeeded: 'Pricing change dates.', basedOn: ['measure'], angle: 'other_factors', figures: [] },
 ] }) } }] } }] });
 const hypothesize = (inv) => generateHypotheses({ inv, llm: fakeLlm, kv });
 const store = createReceiptStore(kv);

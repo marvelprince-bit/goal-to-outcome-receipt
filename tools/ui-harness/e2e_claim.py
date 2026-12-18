@@ -65,7 +65,7 @@ with sync_playwright() as p:
     pg.get_by_role('button', name='Investigate and suggest hypotheses (AI)').click()
     pg.wait_for_selector('text=Untested hypotheses (AI)')
     it = pg.inner_text('.invest')
-    ok('good hypothesis shown and labelled untested', 'Onboarding drop-off may explain' in it and 'Untested.' in it)
+    ok('good hypothesis shown and labelled untested', 'might have been counted differently' in it and 'Angle: measurement change' in it and 'Untested.' in it)
     ok('the causal hypothesis was dropped by the fence', 'pricing caused' not in it)
     ok('AI note says they are not findings', 'not findings' in it)
     ok('Claim Gate appears with the history', True)
