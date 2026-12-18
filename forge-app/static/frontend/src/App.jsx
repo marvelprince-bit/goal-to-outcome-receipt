@@ -51,12 +51,12 @@ const FIELD_LABEL = {
 const fieldLabel = (path) => FIELD_LABEL[path] ?? path;
 
 /**
- * A worked example a reviewer can load in one click: a retention promise of 78 that was lowered to 72 after the
+ * A worked example a reviewer can load in one click: a retention promise of 75 that was lowered to 72 after the
  * results were in. ALL NUMBERS ARE INVENTED. Jira keys are left to the reader, because they differ on every site.
  */
 const EXAMPLE = {
   form: {
-    ...{ id: 'EXAMPLE-1', name: 'Example: win-back program, 90-day retention to 78%' },
+    ...{ id: 'EXAMPLE-1', name: 'Example: win-back program, 90-day retention to 75%' },
     direction: 'increase',
     cadence: 'monthly',
     contractDate: '2026-08-25',
@@ -65,7 +65,7 @@ const EXAMPLE = {
     baselineValue: '',
     observationStart: '2026-09-01',
     observationEnd: '2026-11-30',
-    target: '78',
+    target: '75',
     minPoints: '3',
     maxMissingRatio: '0.25',
     approvedAt: '2026-08-25T09:00',
@@ -189,7 +189,7 @@ function ContractTab({ form, set, amendments, setAmendments, onExample }) {
       <h2>Outcome contract</h2>
       <p className="lead">Write down what must change, by how much, and how it will be judged, before looking at the result.</p>
       <div className="box info example">
-        <strong>New here?</strong> Load a worked example: a retention promise of 78 that was lowered to 72 after the results were in. It fills this form, one amendment and the CSV. You then add your own Jira work on the next tab. The numbers are invented.
+        <strong>New here?</strong> Load a worked example: a retention promise of 75 that was lowered to 72 after the results were in. It fills this form, one amendment and the CSV. You then add your own Jira work on the next tab. The numbers are invented.
         <div className="row"><button onClick={onExample}>Load the example</button></div>
       </div>
       <div className="grid">
@@ -544,6 +544,277 @@ function bringIntoView(el) {
   try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { /* staying put is acceptable */ }
 }
 
+const CLAIM_ROWS = [
+  ['workCompleted', 'The linked work was delivered'],
+  ['outcomeImproved', 'The measure improved'],
+  ['targetAchieved', 'The target was achieved'],
+  ['causedByWork', 'The work caused the result'],
+];
+const VERDICT_WORD = { verified: 'Verified', contradicted: 'Contradicted', unknown: 'Unknown', not_claimed: 'Not claimed' };
+const OVERALL_WORD = {
+  supported_as_written: 'Supported as written',
+  not_fully_supported: 'Not fully supported',
+  rejected_as_written: 'Rejected as written',
+  nothing_claimed: 'Nothing was claimed',
+  receipt_not_verified: 'The receipt failed its check, so nothing can be checked against it',
+};
+
+/** Claim Gate: tick what a statement asserts, and see each part judged against the latest saved receipt. */
+function ClaimGate({ contractId }) {
+  const [claim, setClaim] = useState({ workCompleted: false, outcomeImproved: false, targetAchieved: false, causedByWork: false, targetBasis: 'unspecified' });
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const flip = (k) => setClaim((c) => ({ ...c, [k]: !c[k] }));
+  async function run() {
+    setBusy(true);
+    try {
+      setRes(await call('checkClaim', { subjectId: contractId, claim }));
+    } catch (e) {
+      setRes({ ok: false, error: { code: 'REQUEST_FAILED', message: String(e?.message ?? e), transient: true } });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="claim-gate">
+      <h3>Claim Gate</h3>
+      <p className="note">Tick what a success statement says. Each part is judged against the latest saved version of {contractId}. Cause is never verified.</p>
+      <div className="claim-checks">
+        {CLAIM_ROWS.map(([k, text]) => (
+          <label key={k}><input type="checkbox" checked={claim[k]} onChange={() => flip(k)} /> {text}</label>
+        ))}
+      </div>
+      {claim.targetAchieved && (
+        <label className="claim-basis">Which target?{' '}
+          <select value={claim.targetBasis} onChange={(e) => setClaim((c) => ({ ...c, targetBasis: e.target.value }))}>
+            <option value="unspecified">Not stated (judged against the original)</option>
+            <option value="original">The original promise</option>
+            <option value="current">The current, amended promise</option>
+          </select>
+        </label>
+      )}
+      <div className="row">
+        <button onClick={() => setClaim({ workCompleted: true, outcomeImproved: true, targetAchieved: true, causedByWork: true, targetBasis: 'unspecified' })} disabled={busy}>Use an example claim</button>
+        <button onClick={run} disabled={busy || !CLAIM_ROWS.some(([k]) => claim[k])}>Check this claim</button>
+      </div>
+      {res && !res.ok && <ErrorBox error={res.error} />}
+      {res?.ok && (
+        <div className={`box ${res.overall === 'supported_as_written' ? 'ok' : res.overall === 'rejected_as_written' || res.overall === 'receipt_not_verified' ? 'error' : 'legacy'}`}>
+          <strong>{OVERALL_WORD[res.overall] ?? res.overall}</strong>
+          <small> Checked against version {res.version}.</small>
+          <table className="claim-table">
+            <tbody>
+              {res.claims.filter((c) => c.claimed).map((c) => (
+                <tr key={c.claim} className={`claim-${c.verdict}`}>
+                  <th scope="row">{c.label}</th>
+                  <td><strong>{VERDICT_WORD[c.verdict] ?? c.verdict}</strong></td>
+                  <td>{c.evidence}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {res.supportedStatement && <p className="supported"><strong>What the evidence supports:</strong> {res.supportedStatement}</p>}
+          {res.note && <p className="note">{res.note}</p>}
+          <p className="note">{res.scope}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const FINDING_GROUPS = [
+  ['verified_fact', 'Verified facts'],
+  ['evidence_gap', 'Evidence gaps'],
+  ['caution', 'Cautions'],
+];
+
+/** Gap investigation: what the evidence establishes, what is missing, what recovery needs, and what to review. */
+function InvestigationPanel({ contractId }) {
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [decisions, setDecisions] = useState({});
+  // An investigation the monitor (or an earlier visit) already recorded for the current version is shown without a click.
+  useEffect(() => {
+    let live = true;
+    call('listInvestigations', { subjectId: contractId }).then((x) => {
+      if (!live || !x?.ok) return;
+      const r = x.records.find((q) => q.current);
+      if (!r) return;
+      setDecisions(r.decisions ?? {});
+      setRes((cur) => cur ?? { ok: true, contractId, version: r.version, digest: r.digest, ...r.investigation, hypothesesNote: '', recordedBy: r.source });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [contractId]);
+  async function run(withAi = false) {
+    setBusy(true);
+    try {
+      const r = await call('investigateGap', { subjectId: contractId, withAi });
+      setRes(r);
+      if (r?.ok) {
+        const o = await call('openInvestigation', { subjectId: contractId, digest: r.digest });
+        setDecisions(o?.ok ? o.decisions : {});
+      }
+    } catch (e) {
+      setRes({ ok: false, error: { code: 'REQUEST_FAILED', message: String(e?.message ?? e), transient: true } });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="claim-gate">
+      <h3>Investigate the gap</h3>
+      <p className="note">Works only from the latest saved receipt of {contractId}. It reports what is established, what is missing and what recovery would take. It does not guess causes.</p>
+      <div className="row">
+        <button onClick={() => run(false)} disabled={busy}>Investigate</button>
+        <button onClick={() => run(true)} disabled={busy}>Investigate and suggest hypotheses (AI)</button>
+      </div>
+      {busy && <p className="note">Working...</p>}
+      {res && !res.ok && <ErrorBox error={res.error} />}
+      {res?.ok && (
+        <div className="box legacy invest">
+          <strong>Investigation of {contractId}, version {res.version}</strong>
+          {res.gap && (
+            <p className="gap-line">
+              Baseline {res.gap.baseline}, observed {res.gap.observed}, original target {res.gap.originalTarget}. Gap to the original target: <strong>{res.gap.shortfallAgainstOriginal}</strong>
+              {res.gap.shareOfRequiredMovement !== null ? `. ${res.gap.shareOfRequiredMovement}% of the required movement happened.` : '.'}
+            </p>
+          )}
+          {FINDING_GROUPS.map(([kind, title]) => {
+            const items = res.findings.filter((f) => f.kind === kind);
+            return items.length === 0 ? null : (
+              <div key={kind}>
+                <h4>{title}</h4>
+                <ul>{items.map((f) => <li key={f.id}><strong>{f.title}.</strong> {f.detail}</li>)}</ul>
+              </div>
+            );
+          })}
+          {res.recovery && (<><h4>What recovery would take</h4><p>{res.recovery.explanation}</p></>)}
+          {res.actions.length > 0 && (
+            <DecisionList contractId={contractId} digest={res.digest} actions={res.actions} decisions={decisions} setDecisions={setDecisions} />
+          )}
+          {res.ai && (
+            <>
+              <h4>Untested hypotheses (AI)</h4>
+              {res.ai.hypotheses.length > 0 ? (
+                <ul>
+                  {res.ai.hypotheses.map((h) => (
+                    <li key={h.id}>
+                      <strong>{h.statement}</strong> <em>Untested.</em>
+                      <div className="note">Test: {h.testToRun} Evidence needed: {h.evidenceNeeded} Rests on: {h.basedOn.join(', ')}.</div>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="note">{res.ai.note}</p>
+              {res.ai.diagnostic && <p className="mono">Technical detail: {JSON.stringify(res.ai.diagnostic)}</p>}
+            </>
+          )}
+          <p className="note">{res.hypothesesNote}</p>
+          <p className="supported"><strong>Status:</strong> {res.status}</p>
+          <p className="mono">Investigation digest {res.digest.slice(0, 16)}...</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const DECISION_LABEL = { approved: 'Approved', rejected: 'Rejected', needs_more: 'Needs more investigation' };
+
+function DecisionList({ contractId, digest, actions, decisions, setDecisions }) {
+  const [busy, setBusy] = useState(null);
+  const [err, setErr] = useState(null);
+  const [notes, setNotes] = useState({});
+  const [confirm, setConfirm] = useState(null);
+  async function act(name, payload, key) {
+    setBusy(key);
+    setErr(null);
+    try {
+      const r = await call(name, { subjectId: contractId, digest, ...payload });
+      if (r?.ok) setDecisions(r.decisions ?? {});
+      else setErr(r?.error ?? { code: 'REQUEST_FAILED', message: 'The request failed.' });
+    } finally {
+      setBusy(null);
+      setConfirm(null);
+    }
+  }
+  return (
+    <div className="decisions">
+      <h4>Decision center</h4>
+      <p className="note">Each action is a proposal. Nothing happens until a person decides, and every decision is kept, with who made it and when. Approving does not create work by itself.</p>
+      {err && <ErrorBox error={err} />}
+      <ul className="decision-list">
+        {actions.map((a) => {
+          const d = decisions[a.id];
+          const cur = d?.current;
+          const task = d?.task;
+          return (
+            <li key={a.id} data-action={a.id}>
+              <div>{a.text}</div>
+              <div className="note">
+                {task?.state === 'created'
+                  ? `Approved. Jira task ${task.issueKey} was created.`
+                  : cur
+                    ? `${DECISION_LABEL[cur.status]} by a person on ${cur.at.slice(0, 10)}${cur.note ? `. Note: ${cur.note}` : '.'}`
+                    : 'Pending approval.'}
+                {d?.history?.length > 1 ? ` (${d.history.length} decisions kept)` : ''}
+              </div>
+              {!task && (
+                <div className="row">
+                  <input className="decision-note" placeholder="Optional note" maxLength={300} value={notes[a.id] ?? ''} onChange={(e) => setNotes({ ...notes, [a.id]: e.target.value })} aria-label={`Note for ${a.text}`} />
+                  {['approved', 'rejected', 'needs_more'].map((st) => (
+                    <button key={st} disabled={busy !== null} onClick={() => act('decideAction', { actionId: a.id, status: st, note: notes[a.id] ?? '' }, `${a.id}:${st}`)}>
+                      {st === 'approved' ? 'Approve' : st === 'rejected' ? 'Reject' : 'Needs more'}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!task && cur?.status === 'approved' && (
+                confirm === a.id ? (
+                  <div className="row">
+                    <span className="note">This creates one Jira task in the linked project, as you, labelled outcome-receipt.</span>
+                    <button disabled={busy !== null} onClick={() => act('createTask', { actionId: a.id }, `${a.id}:task`)}>Yes, create the task</button>
+                    <button disabled={busy !== null} onClick={() => setConfirm(null)}>Cancel</button>
+                  </div>
+                ) : (
+                  <div className="row"><button disabled={busy !== null} onClick={() => setConfirm(a.id)}>Create Jira task</button></div>
+                )
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function NeedsAttention({ onOpen }) {
+  const [res, setRes] = useState(null);
+  useEffect(() => {
+    let live = true;
+    call('listNeedsAttention', {}).then((x) => live && setRes(x)).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  if (!res?.ok) return null;
+  const hb = res.monitor;
+  return (
+    <div className="box legacy needs-attention">
+      <strong>Needs attention</strong>
+      {res.items.length === 0 ? (
+        <p className="note">No saved receipt has actions waiting for a decision.{hb ? ` The monitor last checked ${hb.at.slice(0, 16).replace('T', ' ')} UTC.` : ' The monitor has not run yet; it checks once an hour.'}</p>
+      ) : (
+        <ul>
+          {res.items.map((i) => (
+            <li key={i.contractId}>
+              <button onClick={() => onOpen(i.contractId)}>{i.contractId}</button> version {i.version}: {i.undecided} action{i.undecided === 1 ? '' : 's'} waiting{i.shortfall !== null && i.shortfall !== undefined ? `, gap to the original target ${i.shortfall}` : ''} <span className="note">(found by {i.source === 'monitor' ? 'the hourly monitor' : 'a person'})</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {hb && res.items.length > 0 && <p className="note">The monitor last checked {hb.at.slice(0, 16).replace('T', ' ')} UTC. It reads saved receipts only and changes nothing.</p>}
+    </div>
+  );
+}
+
 function SavedTab({ form }) {
   const [id, setId] = useState(form.id ?? '');
   const [list, setList] = useState(null);
@@ -593,6 +864,7 @@ function SavedTab({ form }) {
     <section>
       <h2>Saved receipts</h2>
       <p className="lead">Every receipt you can see, newest first. Each one is re-checked every time it is loaded, so an edited record shows up as failed.</p>
+      <NeedsAttention onOpen={(c) => load(c)} />
       {list === null && <p className="note">Loading saved receipts...</p>}
       {list && !list.ok && <ErrorBox error={list.error} />}
       {list?.ok && list.receipts.length === 0 && <p className="note">No saved receipts that you can see yet. Build one on the Receipt preview tab and save it.</p>}
@@ -650,6 +922,8 @@ function SavedTab({ form }) {
           })}
         </>
       )}
+      {history?.ok && history.receipts.length > 0 && <InvestigationPanel key={`i-${id}`} contractId={id} />}
+      {history?.ok && history.receipts.length > 0 && <ClaimGate key={id} contractId={id} />}
       <div ref={detailRef} className="scroll-anchor" />
       {detail && !detail.ok && <ErrorBox error={detail.error} />}
       {d && <ReceiptBody r={d.receipt} stamp={`SAVED, VERSION ${d.receipt.version}`} />}
