@@ -905,7 +905,7 @@ function InvestigationPanel({ contractId }) {
                   {res.ai.hypotheses.map((h) => (
                     <li key={h.id}>
                       <strong>{h.statement}</strong> <em>Untested.</em>
-                      <div className="note">{h.angle ? `Angle: ${String(h.angle).replace(/_/g, ' ')}. ` : ''}Test: {h.testToRun} Evidence needed: {h.evidenceNeeded} Rests on: {h.basedOn.join(', ')}.{h.figures?.length ? ` Figures checked against the evidence: ${h.figures.map((f) => `${String(f.role).replace(/_/g, ' ')} ${f.value}`).join(', ')}.` : ''}</div>
+                      <div className="note">{h.angle ? `Angle: ${String(h.angle).replace(/_/g, ' ')}. ` : ''}Test: {h.testToRun} Evidence needed: {h.evidenceNeeded} Rests on: {h.basedOn.join(', ')}.{h.figures?.length ? ` Figures checked against the evidence: ${h.figures.map((f) => (f.role === 'from_finding' ? `${f.value} (from a cited finding)` : `${String(f.role).replace(/_/g, ' ')} ${f.value}`)).join(', ')}.` : ''}</div>
                     </li>
                   ))}
                 </ul>
