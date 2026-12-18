@@ -1,0 +1,91 @@
+/**
+ * Decision center resolvers: investigation records, human decisions, approved task creation, the attention list.
+ * Every read and write re-checks that the person can see all Jira work the contract links to.
+ */
+import { checkAccess } from './access.js';
+import { loadLatestVerified } from '../claim-check.js';
+import { DECISION_STATUS } from '../decisions.js';
+import { createApprovedTask } from '../tasks.js';
+import { investigateReceipt } from '../../../src/engine/index.js';
+
+const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
+
+export function createDecisionHandlers({ store, decisions, kv, canViewIssues, jira, now = () => new Date() }) {
+  const gated = async (contractId) => {
+    const loaded = await loadLatestVerified({ store, canViewIssues, contractId });
+    if (!loaded.ok) return loaded;
+    const h = await store.history({ type: 'contract', id: loaded.id });
+    return { ...loaded, linked: h.linked?.keys ?? [] };
+  };
+
+  return {
+    /** Past investigations of one contract with their decisions, newest first. */
+    async listInvestigations({ subjectId } = {}) {
+      const g = await gated(subjectId);
+      if (!g.ok) return g;
+      const list = await decisions.listInvestigations(g.id, 10);
+      if (!list.ok) return list;
+      const records = [];
+      for (const r of list.records) {
+        const d = await decisions.decisionsFor(g.id, r.digest);
+        records.push({ ...r, current: r.version === g.latest, decisions: d.actions });
+      }
+      return { ok: true, contractId: g.id, latestVersion: g.latest, records };
+    },
+
+    /** Records the investigation (if new) so decisions can attach to it, and returns its decisions. */
+    async openInvestigation({ subjectId, digest } = {}, ctx = {}) {
+      const g = await gated(subjectId);
+      if (!g.ok) return g;
+      // The client never supplies the content: it is recomputed from the verified receipt.
+      const fresh = investigateReceipt({ receipt: g.receipt, receiptVerified: g.verified });
+      if (!fresh.ok || fresh.digest !== digest) return fail('STALE', 'The evidence changed since this investigation. Investigate again.');
+      const saved = await decisions.saveInvestigation({ contractId: g.id, investigation: fresh, source: 'user', by: ctx.accountId ?? null, nowIso: now().toISOString() });
+      if (!saved.ok) return saved;
+      const d = await decisions.decisionsFor(g.id, digest);
+      return { ok: true, created: saved.created, digest, decisions: d.actions };
+    },
+
+    async decideAction({ subjectId, digest, actionId, status, note } = {}, ctx = {}) {
+      const g = await gated(subjectId);
+      if (!g.ok) return g;
+      const r = await decisions.decide({ contractId: g.id, digest, actionId, status, by: ctx.accountId ?? null, note, nowIso: now().toISOString() });
+      if (!r.ok) return r;
+      const d = await decisions.decisionsFor(g.id, digest);
+      return { ok: true, decision: r.decision, decisions: d.actions };
+    },
+
+    async createTask({ subjectId, digest, actionId } = {}, ctx = {}) {
+      const g = await gated(subjectId);
+      if (!g.ok) return g;
+      const r = await createApprovedTask({ decisions, kv, jira, contractId: g.id, digest, actionId, linkedKeys: g.linked, by: ctx.accountId ?? null, nowIso: now().toISOString(), nowMs: now().getTime() });
+      if (!r.ok) return r;
+      const d = await decisions.decisionsFor(g.id, digest);
+      return { ok: true, alreadyCreated: r.alreadyCreated, task: r.task, decisions: d.actions };
+    },
+
+    /** Contracts this person can see whose newest recorded investigation still has actions nobody has decided on. */
+    async listNeedsAttention() {
+      const list = await store.listSubjects({ type: 'contract' });
+      if (!list.ok) return list;
+      const items = [];
+      for (const s of list.subjects.slice(0, 30)) {
+        const h = await store.history({ type: 'contract', id: s.id });
+        if (!h.ok || h.receipts.length === 0) continue;
+        if (!(await checkAccess(canViewIssues, h.linked)).ok) continue;
+        const latest = h.receipts[h.receipts.length - 1].version;
+        const inv = await decisions.listInvestigations(s.id, 5);
+        const rec = inv.ok ? inv.records.find((r) => r.version === latest) : null;
+        if (!rec) continue;
+        const d = await decisions.decisionsFor(s.id, rec.digest);
+        const undecided = rec.investigation.actions.filter((a) => {
+          const cur = d.actions[a.id]?.current?.status;
+          return !cur || cur === DECISION_STATUS.NEEDS_MORE;
+        });
+        if (undecided.length === 0) continue;
+        items.push({ contractId: s.id, version: latest, digest: rec.digest, source: rec.source, recordedAt: rec.createdAt, undecided: undecided.length, shortfall: rec.investigation.gap?.shortfall ?? null });
+      }
+      return { ok: true, items, monitor: await decisions.getHeartbeat() };
+    },
+  };
+}

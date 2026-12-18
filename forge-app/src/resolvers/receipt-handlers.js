@@ -7,10 +7,12 @@
  */
 import { checkAccess } from './access.js';
 import { summarizeReceipt } from '../rovo/actions.js';
+import { checkClaimAgainstStore } from '../claim-check.js';
+import { investigateAgainstStore } from '../investigation.js';
 
 const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
 
-export function createReceiptHandlers({ preview, store, canViewIssues, findChildren, now = () => new Date() }) {
+export function createReceiptHandlers({ preview, store, canViewIssues, findChildren, hypothesize = null, now = () => new Date() }) {
   const subjectOf = (id) => ({ type: 'contract', id: typeof id === 'string' ? id.trim() : id });
 
   return {
@@ -126,6 +128,16 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
         });
       }
       return { ok: true, issueKey: key, receipts, childCount: children.length, method: found.method, partial: found.partial === true };
+    },
+
+    /** Claim Gate for the app page: the same check the agent runs, on the latest saved version. */
+    async checkClaim({ subjectId, claim } = {}) {
+      return checkClaimAgainstStore({ store, canViewIssues, contractId: subjectId, claim });
+    },
+
+    /** Gap investigation for the app page: the same one the agent runs. */
+    async investigateGap({ subjectId, withAi } = {}) {
+      return investigateAgainstStore({ store, canViewIssues, contractId: subjectId, hypothesize, withAi: withAi === true });
     },
 
     async getSavedReceipt({ subjectId, version } = {}) {
