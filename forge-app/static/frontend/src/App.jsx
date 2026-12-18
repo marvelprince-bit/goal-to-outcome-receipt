@@ -891,7 +891,10 @@ function NeedsAttention({ onOpen }) {
               {i.undecided > 0 && <> {i.undecided} action{i.undecided === 1 ? '' : 's'} waiting{i.shortfall !== null && i.shortfall !== undefined ? `, gap to the original target ${i.shortfall}` : ''} <span className="note">(found by {i.source === 'monitor' ? 'the hourly monitor' : 'a person'})</span></>}
               {i.deliveryChanged && (
                 <div className="note">
-                  The linked Jira work has changed since this receipt was saved: {i.drift.stored.done} of {i.drift.stored.total} done then, {i.drift.live.done} of {i.drift.live.total} done on {i.drift.checkedAt.slice(0, 16).replace('T', ' ')} UTC. Open the receipt and save a new version if the change matters. Nothing was changed.
+                  {i.drift.stored.done === i.drift.live.done && i.drift.stored.total === i.drift.live.total
+                    ? `The done count is the same (${i.drift.live.done} of ${i.drift.live.total}), but the status, resolution or dates of some linked issues differ from when this receipt was saved (checked ${i.drift.checkedAt.slice(0, 16).replace('T', ' ')} UTC).`
+                    : `The linked Jira work has changed since this receipt was saved: ${i.drift.stored.done} of ${i.drift.stored.total} done then, ${i.drift.live.done} of ${i.drift.live.total} done on ${i.drift.checkedAt.slice(0, 16).replace('T', ' ')} UTC.`}
+                  {' '}Open the receipt and save a new version if the change matters. Nothing was changed.
                 </div>
               )}
             </li>
