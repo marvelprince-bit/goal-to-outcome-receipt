@@ -93,3 +93,5 @@ input.wide { flex: 1; min-width: 320px; }
 .saved-item .saved-name small { color: #626f86; margin-left: 6px; }
 .saved-item .saved-verdicts { flex: 1 1 auto; font-size: 13px; }
 .scroll-anchor { height: 0; scroll-margin-top: 12px; }
+.goal-how { flex-basis: 100%; margin: 4px 0 0; padding-left: 20px; color: #44546f; }
+.goal-how li { margin: 2px 0; }

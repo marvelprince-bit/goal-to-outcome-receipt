@@ -684,7 +684,23 @@ function GoalLine({ issueKey }) {
       </p>
     );
   }
-  if (g.goals.length === 0) return <p className="note goal-line">{issueKey} is not linked to an Atlassian goal that you can see.</p>;
+  if (g.goals.length === 0) {
+    // A new site often has no goal linked, and may have the Goals app switched off. Say how to fix it, in place.
+    return (
+      <div className="note goal-line">
+        {issueKey} is not linked to an Atlassian goal that you can see.{' '}
+        <button className="link" onClick={() => setWhy(!why)}>{why ? 'hide' : 'How to link one'}</button>
+        {why && (
+          <ol className="goal-how">
+            <li>On {issueKey} in Jira, open the <strong>Goals</strong> field and choose a goal, or select <strong>Create goal</strong>.</li>
+            <li>No Goals field? In space settings, open <strong>Fields</strong>, add <strong>Goals</strong>, then open <strong>Work types</strong>, pick this work type, select Goals and save.</li>
+            <li>Field says goals are disabled by your organization? An organization admin gives users access in Atlassian Administration: <strong>Apps</strong>, <strong>Atlassian apps</strong>, <strong>Goals</strong>.</li>
+            <li>Come back and load the work again. The goal shows here as soon as it is linked.</li>
+          </ol>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="goal-line">
       <span className="goal-label">Contributes to goal{g.goals.length > 1 ? 's' : ''}{g.via ? ` (through ${g.via})` : ''}</span>
