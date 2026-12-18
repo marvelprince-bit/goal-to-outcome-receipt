@@ -278,7 +278,12 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
           dataRecordedAt: dataRecordedAt || null,
           previousProofDigest: previousProofDigest || null,
         });
-        return { ok: true, preview: true, persisted: false, receipt: proof.receipt, proof, dataSource, warnings: evidence.warnings };
+        const bo = proof.receipt?.outcome?.baseline;
+        const minP = Number.isInteger(proof.receipt?.contract?.minPoints) ? proof.receipt.contract.minPoints : 3;
+        const baseWarn = bo?.source === 'contract' && Number.isFinite(bo.periodsCovered) && bo.periodsCovered < minP
+          ? [`The baseline is taken from the contract. The data has values in ${bo.periodsCovered} baseline period${bo.periodsCovered === 1 ? '' : 's'}, fewer than ${minP}, so it does not confirm that starting level.`]
+          : [];
+        return { ok: true, preview: true, persisted: false, receipt: proof.receipt, proof, dataSource, warnings: [...(evidence.warnings ?? []), ...baseWarn] };
       } catch (e) {
         if (e instanceof ContractError) return fail('CONTRACT_INVALID', e.message, { problems: e.errors });
         throw e;
