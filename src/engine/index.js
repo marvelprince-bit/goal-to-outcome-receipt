@@ -8,3 +8,4 @@ export { ENGINE_ID, PRIOR_ENGINE_IDS, PROMISE_KIND, buildAmendedReceiptCore, dif
 export { CLAIM_KEYS, CLAIM_OVERALL, CLAIM_VERDICT, CAUSATION_NOTE, TARGET_BASIS, evaluateClaim, normalizeClaim } from './claims.js';
 export { PROOF_SCHEMA, buildProofPackage, verifyProofPackage } from './proof.js';
 export { ACTION_STATUS, FINDING_KIND, INVESTIGATION_SCHEMA, STATUS_LINE, investigateReceipt } from './investigate.js';
+export { MAX_METRIC_ISSUES, METRIC_SOURCE_TYPE, buildCountSeries, rowsToCsvText, validateMetricSource } from './metric-source.js';
