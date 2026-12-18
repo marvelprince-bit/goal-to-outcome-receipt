@@ -20,12 +20,16 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
   let liveChecked = 0;
   let liveChanged = 0;
   let liveUnreadable = 0;
-  // Past the per-run limit the window moves each run, so every contract is reached over time instead of the first ones
-  // being checked forever. The offset comes from the clock, so it needs no stored state.
+  // The starting point moves every run, by as many contracts as one run can fully handle, so every contract is reached
+  // over time, both for the checks and for the live Jira reading (which has its own, smaller limit). The offset comes
+  // from the clock, so it needs no stored state. Each run covers a contiguous block of `step` contracts from its
+  // offset, and the offsets step through every multiple of gcd(step, n), so the blocks cover the whole list.
   const all = list.subjects;
   const runIndex = Math.floor(now().getTime() / 3600000);
-  const offset = all.length > maxContracts ? (runIndex * maxContracts) % all.length : 0;
-  const window = all.length > maxContracts ? [...all.slice(offset), ...all.slice(0, offset)].slice(0, maxContracts) : all;
+  const step = Math.max(1, Math.min(maxContracts, readLive ? maxLive : maxContracts, all.length));
+  const offset = all.length > 0 ? (runIndex * step) % all.length : 0;
+  const rotated = [...all.slice(offset), ...all.slice(0, offset)];
+  const window = rotated.slice(0, maxContracts);
   for (const s of window) {
     if (Date.now() - started > budgetMs) break;
     checked += 1;
@@ -34,7 +38,9 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
     const latest = h.receipts[h.receipts.length - 1];
     const integrity = h.integrity.find((x) => x.version === latest.version);
     const proof = h.proofs.find((x) => x.version === latest.version);
-    if (integrity?.ok !== true || proof?.ok !== true) { skipped += 1; continue; }
+    // The whole history must check out, not only the newest version: a broken earlier version means the chain the newest
+    // one follows cannot be trusted, so it is not investigated (second audit).
+    if (integrity?.ok !== true || proof?.ok !== true || h.chainVerified !== true) { skipped += 1; continue; }
     // Only the latest receipt's own issues are compared with it. Earlier versions' issues stay in history.linked for
     // access control and audit; they are not part of the latest receipt's evidence.
     const latestKeys = h.latestLinked?.complete === true ? h.latestLinked.keys : null;

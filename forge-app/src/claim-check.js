@@ -23,7 +23,7 @@ export async function loadLatestVerified({ store, canViewIssues, contractId }) {
   const proof = h.proofs.find((x) => x.version === latest);
   // A claim rests on the whole history, not only on the newest version: if any earlier version fails its own check, the
   // chain the newest one follows is not trustworthy either.
-  return { ok: true, id, latest, receipt, verified: integrity?.ok === true && proof?.ok === true && h.allVerified === true };
+  return { ok: true, id, latest, receipt, verified: integrity?.ok === true && proof?.ok === true && h.chainVerified === true };
 }
 
 export async function checkClaimAgainstStore({ store, canViewIssues, contractId, claim }) {

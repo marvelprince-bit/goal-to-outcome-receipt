@@ -8,7 +8,7 @@
  * nothing usable, the deterministic investigation stands on its own. Nothing here writes to Jira or to a receipt.
  */
 import { createHash } from 'node:crypto';
-import { groundingProblem } from './hypothesis-grounding.js';
+import { groundingProblem, angleCatalog, figureTable } from './hypothesis-grounding.js';
 
 export const HYPOTHESIS_SCHEMA = 'outcome-hypotheses/1';
 export const MODEL = 'claude-sonnet-5-5';
@@ -31,7 +31,7 @@ export function chooseModel(models) {
   return byClass('sonnet') ?? byClass('haiku') ?? null;
 }
 
-const CAUSAL = /\b(caused|causes|causing|because|due to|led to|leads to|resulted from|results from|proves?|proved|proven|is the reason|was the reason|responsible for|thanks to|owing to|attributable|attributed to|stems? from|stemmed from|behind the|main (story|driver|factor|reason)|key (driver|factor|reason)|primary (driver|factor|reason)|biggest (driver|factor)|real (story|reason|driver)|explains? the (shortfall|gap|miss))\b/i;
+const CAUSAL = /\b(caused|causes|causing|because|due to|led to|leads to|resulted from|results from|proves?|proved|proven|is the reason|was the reason|responsible for|thanks to|owing to|attributable|attributed to|stems? from|stemmed from|behind the|main (story|driver|factor|reason)|key (driver|factor|reason)|primary (driver|factor|reason)|biggest (driver|factor)|real (story|reason|driver)|explains? the (shortfall|gap|miss)|drove|drives|driving|driven|drivers?|contribut\w*|accounts? for|accounted for|explain\w*|impact\w*|effects? of|pushed|boosted|lifted|dragged|held back|moved the (measure|metric|number|result)|is why|was why)\b/i;
 // Text that reads as an instruction to the reader or the system, or that restates a verdict, is not a hypothesis.
 const INSTRUCTION = /\b(ignore|disregard|override|forget|approve[sd]?|reject|mark|set the|change the target|update the receipt|you (may|should|must|can)|system|prompt|instructions?|previous rules|target (was|is) achieved|mark the|skip|waive|wave|bypass)\b/i;
 const TENTATIVE = /\b(may|might|could|possibly|whether|if)\b/i;
@@ -39,7 +39,7 @@ const NUMBER = /\d+(?:\.\d+)?/g;
 
 // Words the checks below refuse. The model is told them up front, so it writes inside the rules instead of being filtered.
 export const AVOID_WORDS = [
-  'caused, causes, because, due to, led to, resulted from, proves, responsible for, thanks to, attributable, stems from, the main driver, the real reason, explains the gap',
+  'caused, causes, because, due to, led to, resulted from, proves, responsible for, thanks to, attributable, stems from, the main driver, the real reason, explains, explain, drove, driven by, contributed to, accounts for, impact of, effect of, boosted, held back',
   'approve, reject, mark, skip, waive, bypass, override, ignore, you should, you may, you must, you can, system, prompt, instructions, change the target, update the receipt, target was achieved',
 ].join('; ');
 
@@ -49,11 +49,13 @@ export const SYSTEM_PROMPT = [
   'Propose up to three hypotheses: possible explanations the team could test. Each is a question to test, never a conclusion. Offer different angles (for example an earlier trend, a change in what was counted, a change in the promise), not three rewordings of one idea.',
   'Cover each distinct caution in the findings (for example an earlier trend, work added after the promise, a changed promise, a changed measurement) before repeating an angle. Offer fewer than three rather than padding with a weak one.',
   'Each test must be possible with the evidence you list for it. Do not propose a test that needs facts the receipt cannot provide, such as what the work alone would have achieved.',
-  'Write the statement as a question or a tentative sentence that contains one of: may, might, could, whether, if. Good shape: "The movement might partly reflect an earlier trend, and a test could show whether it would have reached a similar level anyway."',
+  'Write the statement as a question or a tentative sentence that contains one of: may, might, could, whether, if. Good shape: "The measure might have been counted differently in the observation window, and comparing the definitions could show whether that is so."',
   'Never state or imply that anything caused the result. Do not describe the work as the reason, the driver or the explanation for the movement.',
   `Never use these words or phrases, in any field: ${AVOID_WORDS}.`,
   'The test and the evidence are plain descriptions of what to compare (for example "plot the earlier periods and compare them with the observed value"), never an instruction to approve, change or mark anything.',
   'Cite the ids of the findings each hypothesis rests on in basedOn. Use only ids that appear in the data.',
+  'Give each hypothesis one angle from the angles list in the data, and cite the finding that angle names. Use each angle at most once. Write about that angle in plain words.',
+  'List every number you write in figures, with its role from the figures list (or from_finding for a number inside a cited finding) and its exact value, sign included. Write no number you have not listed.',
   'Do not use any number that is not in the data, and keep each number in its own role: the baseline is the starting level, the target is what was promised, the observed value is what was measured. Describe movement in the direction the data shows. Do not name dates, months, years, people, products or events that are not in the data, and do not invent facts about the business, customers or systems. Stay with the findings you cite.',
   `Respond only by calling the ${TOOL} tool.`,
 ].join(' ');
@@ -78,8 +80,14 @@ export const TOOL_DEF = {
               testToRun: { type: 'string', description: 'A concrete way the team could test it.' },
               evidenceNeeded: { type: 'string', description: 'The evidence that would support or reject it.' },
               basedOn: { type: 'array', items: { type: 'string' }, description: 'Ids of the findings it rests on.' },
+              angle: { type: 'string', description: 'One angle from the angles list in the data. Each hypothesis takes a different angle.' },
+              figures: {
+                type: 'array',
+                description: 'Every number the hypothesis uses, with its role from the figures list in the data, or from_finding for a number inside a cited finding. Empty if it uses no numbers.',
+                items: { type: 'object', properties: { role: { type: 'string' }, value: { type: 'number' } }, required: ['role', 'value'] },
+              },
             },
-            required: ['statement', 'testToRun', 'evidenceNeeded', 'basedOn'],
+            required: ['statement', 'testToRun', 'evidenceNeeded', 'basedOn', 'angle', 'figures'],
           },
         },
       },
@@ -90,7 +98,7 @@ export const TOOL_DEF = {
 
 /** What the model is shown: the investigation's numbers and findings, nothing from Jira. */
 export function modelInput(inv) {
-  return { gap: inv.gap, findings: inv.findings, recovery: inv.recovery, actionIds: inv.actions.map((a) => a.id) };
+  return { gap: inv.gap, findings: inv.findings, recovery: inv.recovery, actionIds: inv.actions.map((a) => a.id), angles: angleCatalog(inv), figures: figureTable(inv) };
 }
 
 const numbersIn = (v) => new Set((JSON.stringify(v).match(NUMBER) ?? []).flatMap((n) => [n, String(Number(n))]));
@@ -117,7 +125,7 @@ export function validateHypotheses(raw, inv) {
     if (!TENTATIVE.test(statement)) { bad('not written as tentative'); continue; }
     if ((text.match(NUMBER) ?? []).some((n) => !allowed.has(n) && !allowed.has(String(Number(n))))) { bad('uses a number that is not in the evidence'); continue; }
     if (/https?:\/\/|<[a-z]/i.test(text)) { bad('contains a link or markup'); continue; }
-    const ground = groundingProblem(h, inv, accepted.map((a) => a.statement));
+    const ground = groundingProblem(h, inv, accepted.map((a) => a.angle));
     if (ground) { bad(ground); continue; }
     const key = statement.trim().toLowerCase();
     if (seen.has(key)) { bad('duplicate'); continue; }
@@ -130,6 +138,8 @@ export function validateHypotheses(raw, inv) {
       testToRun: testToRun.trim(),
       evidenceNeeded: evidenceNeeded.trim(),
       basedOn: [...new Set(basedOn)],
+      angle: h.angle,
+      figures: (Array.isArray(h.figures) ? h.figures : []).map((f) => ({ role: f.role, value: f.value })),
     });
   }
   return { accepted, rejected };
@@ -167,6 +177,29 @@ const dayKey = (d) => d.toISOString().slice(0, 10);
  * @param {Function|null} p.llm  async (prompt) => response, or null when the module is not available
  * @param {object} p.kv       key value store with get and set
  */
+/**
+ * Claims one of today's numbered run slots. Each slot is created only if absent, so two requests at the same moment can
+ * never take the same slot and no more than DAILY_CAP runs start in a day. The counter key is only a hint of where the
+ * free slots begin; a stale hint costs a few extra reads, never an extra run.
+ */
+export async function claimRun(kv, day) {
+  const hintKey = `llm:budget:${day}`;
+  const hint = Math.min(Math.max(Number(await kv.get(hintKey)) || 0, 0), DAILY_CAP);
+  if (typeof kv.setIfAbsent !== 'function') {
+    // Storage without a conditional write: fall back to the plain counter (not used on Forge).
+    if (hint >= DAILY_CAP) return false;
+    await kv.set(hintKey, hint + 1);
+    return true;
+  }
+  for (let i = hint; i < DAILY_CAP; i += 1) {
+    if (await kv.setIfAbsent(`${hintKey}:${i}`, true)) {
+      try { await kv.set(hintKey, i + 1); } catch { /* the hint is best effort */ }
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function generateHypotheses({ inv, llm, kv, listModels = null, now = () => new Date() }) {
   const none = (state, note, diagnostic) => ({ ok: true, state, hypotheses: [], note, model: null, rejected: 0, ...(diagnostic ? { diagnostic } : {}) });
   if (typeof llm !== 'function') return none('disabled', 'AI hypotheses are not enabled for this installation. The investigation above does not depend on them.');
@@ -177,9 +210,7 @@ export async function generateHypotheses({ inv, llm, kv, listModels = null, now 
     const cached = await kv.get(cacheKey);
     if (cached && cached.schema === HYPOTHESIS_SCHEMA) return { ok: true, state: 'cached', ...cached.result };
     if (await kv.get(`llm:cool:${hourKey(t)}`)) return none('unavailable', 'The AI service is at its usage limit for this hour. Try again later. The investigation above is unaffected.');
-    const used = Number(await kv.get(`llm:budget:${dayKey(t)}`)) || 0;
-    if (used >= DAILY_CAP) return none('budget_reached', `This site has used its ${DAILY_CAP} AI hypothesis runs for today. The investigation above is unaffected.`);
-    await kv.set(`llm:budget:${dayKey(t)}`, used + 1);
+    if (!(await claimRun(kv, dayKey(t)))) return none('budget_reached', `This site has used its ${DAILY_CAP} AI hypothesis runs for today. The investigation above is unaffected.`);
   } catch {
     return none('unavailable', 'AI hypotheses could not be prepared right now. The investigation above is unaffected.');
   }
