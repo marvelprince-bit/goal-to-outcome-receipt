@@ -42,6 +42,9 @@ const base = (s) => `receipt:${s.type}:${s.id}`;
 const versionKey = (s, n) => `${base(s)}:v${n}`;
 const indexKey = (s) => `${base(s)}:index`;
 const proofKey = (s, n) => `${versionKey(s, n)}:proof`;
+// Where a version's outcome numbers came from when the app pulled them from Jira. Kept beside the version, never
+// inside it, so it cannot affect the seal or any older record. It is checked against the version's own data fingerprint.
+const sourceKey = (s, n) => `${versionKey(s, n)}:source`;
 const linkKey = (issueKey, s) => `link:issue:${issueKey}:${s.type}:${s.id}`;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/;
 const BACKFILL_FLAG = 'link:backfill:v1';
@@ -357,6 +360,34 @@ export function createReceiptStore(kv) {
       }
       const proofDigest = proof?.digests?.proof ?? null;
       return warnings.length ? { ok: true, receipt: stored, created: true, proofDigest, warnings } : { ok: true, receipt: stored, created: true, proofDigest };
+    },
+
+    /** Records how a version's data was pulled from Jira. Create-only: a version's source is never rewritten. */
+    async putDataSource(subjectInput, version, source, nowIso) {
+      const s = validateSubject(subjectInput);
+      if (!s.ok) return s;
+      if (!Number.isInteger(version) || version < 1 || !source || typeof source !== 'object') return fail('SOURCE_INVALID', 'Not a data source.');
+      try {
+        await kv.setIfAbsent(sourceKey(s.subject, version), { ...plain(source), recordedAt: nowIso });
+        return { ok: true };
+      } catch (e) {
+        return fail('STORAGE_UNAVAILABLE', 'The data source could not be recorded.', { detail: e instanceof Error ? e.message : String(e) });
+      }
+    },
+
+    /** The recorded source of a version's data, or null. Reports whether it matches the version's own data fingerprint. */
+    async getDataSource(subjectInput, version) {
+      const s = validateSubject(subjectInput);
+      if (!s.ok) return s;
+      try {
+        const rec = await kv.get(sourceKey(s.subject, version));
+        const record = await kv.get(versionKey(s.subject, version));
+        if (rec === undefined) return { ok: true, dataSource: null };
+        const hash = record?.dataset?.hash ?? null;
+        return { ok: true, dataSource: { ...rec, matchesReceipt: typeof rec.datasetHash === 'string' && rec.datasetHash === hash } };
+      } catch (e) {
+        return fail('STORAGE_UNAVAILABLE', 'Receipt storage could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
+      }
     },
 
     /** Digest of the latest stored proof, or null when there is none yet. Used to chain the next version's proof. */
