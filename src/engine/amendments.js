@@ -35,6 +35,12 @@ const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
 function parseTimestamp(s) {
   if (typeof s !== 'string' || !TIMESTAMP.test(s)) return null;
+  // The calendar day and the clock must really exist: Date.parse alone rolls 2026-02-31 over to March.
+  if (parseISODate(s.slice(0, 10)) === null) return null;
+  const hh = Number(s.slice(11, 13));
+  const mm = Number(s.slice(14, 16));
+  const ss = Number(s.slice(17, 19));
+  if (hh > 23 || mm > 59 || ss > 59) return null;
   const ms = Date.parse(s);
   return Number.isNaN(ms) ? null : ms;
 }

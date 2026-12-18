@@ -134,6 +134,11 @@ export function computeOutcome({ contract, series, asOf }) {
     reasons.push('There is no baseline value and no data inside the baseline window.');
   }
 
+  // Values so large that a sum overflows would give an infinite mean and a false verdict. Refuse them instead.
+  if ((baselineValue !== null && !Number.isFinite(baselineValue)) || pts.some((p) => Math.abs(p.value) > 1e15)) {
+    throw new ContractError(['A measure value is too large to calculate with. Check the units of the data.']);
+  }
+
   // Coherence between target and a trustworthy baseline
   const baselineTrusted = baselineValue !== null && (hasProvided || basePeriods >= minPoints);
   if (baselineTrusted) {
