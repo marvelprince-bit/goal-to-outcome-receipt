@@ -77,7 +77,7 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 
 ## Tests
 
-340 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
+341 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
 
 ## Not built, and not claimed
 
