@@ -84,6 +84,12 @@ export function investigateReceipt({ receipt, receiptVerified }) {
   if (num(obs.expected) !== null && num(obs.periodsCovered) !== null && obs.periodsCovered < obs.expected) {
     add('coverage', FINDING_KIND.GAP, 'Measurement periods are missing', `${obs.periodsCovered} of ${obs.expected} expected periods have data.`);
   }
+  // A baseline written into the contract needs no data, but a reader should know when the data does not back it up.
+  const minP = num(receipt.contract?.minPoints) ?? 3;
+  const bp = num(o.baseline?.periodsCovered);
+  if (o.baseline?.source === 'contract' && bp !== null && bp < minP) {
+    add('baseline', FINDING_KIND.CAUTION, 'The baseline is stated, not measured', `The contract states the baseline. The data has values in ${bp} baseline period${bp === 1 ? '' : 's'}, fewer than ${minP}, so the starting level is not confirmed by the data.`);
+  }
   if (o.preexistingTrend?.flagged === true) {
     add('trend', FINDING_KIND.CAUTION, 'A trend began before the work', 'The measure was already moving before the observation window, so movement during it may not be new.');
   }
