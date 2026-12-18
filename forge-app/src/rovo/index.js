@@ -1,7 +1,7 @@
-import { base, canViewIssues, store } from '../runtime.js';
+import { base, canViewIssues, hypothesize, store } from '../runtime.js';
 import { createAgentActions } from './actions.js';
 
-const actions = createAgentActions({ store, canViewIssues, getDeliveryEvidence: (p) => base.getDeliveryEvidence(p) });
+const actions = createAgentActions({ store, canViewIssues, hypothesize, getDeliveryEvidence: (p) => base.getDeliveryEvidence(p) });
 
 // Rovo calls each action function with (payload, context). Errors are returned, never thrown, so the agent can
 // tell the user what went wrong instead of guessing.
@@ -16,3 +16,5 @@ const wrap = (fn) => async (payload) => {
 export const listReceipts = wrap(() => actions.listReceipts());
 export const getReceipt = wrap((p) => actions.getReceipt(p));
 export const checkDelivery = wrap((p) => actions.checkDelivery(p));
+export const checkClaim = wrap((p) => actions.checkClaim(p));
+export const investigateGap = wrap((p) => actions.investigateGap(p));

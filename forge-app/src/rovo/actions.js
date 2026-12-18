@@ -7,6 +7,8 @@
  */
 
 import { parseISODate } from '../../../src/engine/index.js';
+import { checkClaimAgainstStore } from '../claim-check.js';
+import { investigateAgainstStore } from '../investigation.js';
 import { checkAccess } from '../resolvers/access.js';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -103,7 +105,7 @@ export function summarizeReceipt(r, integrity, proof, allVerified) {
   };
 }
 
-export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, now = () => new Date(), maxListed = 25 }) {
+export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, hypothesize = null, now = () => new Date(), maxListed = 25 }) {
   return {
     /** Lists contracts with saved receipts. */
     async listReceipts() {
@@ -191,6 +193,51 @@ export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, 
         note: contractDate ? undefined : 'No contract date was given, so work added after the promise was not assessed.',
         warnings: r.warnings,
         scope: 'This is delivery only. It says nothing about whether the outcome was achieved.',
+      };
+    },
+
+    /**
+     * Checks a success claim against one saved receipt. The language model only splits the sentence into four yes or no
+     * inputs; every verdict is computed here from the re-verified receipt. Reads only, writes nothing, never judges cause.
+     */
+    /** Investigates a missed or weak outcome from one saved receipt. Reads only, proposes review actions, never a cause. */
+    async investigateGap(payload = {}) {
+      const r = await investigateAgainstStore({ store, canViewIssues, contractId: payload.contractId, hypothesize, withAi: true });
+      if (!r.ok) return r;
+      return {
+        ...r,
+        rules: [
+          ...RULES,
+          'Report the findings in three groups: verified facts, evidence gaps and cautions. Use the wording given.',
+          'Every action is a proposal for human review with status pending_approval. Say that nothing was changed.',
+          'Do not offer an explanation of your own for why the target was missed. If the user asks why, say the receipt cannot say, and offer the evidence gaps and actions instead.',
+          'If ai.hypotheses is not empty, show each one under the heading Untested hypotheses, word for word, with its test and the evidence needed, and say they were written by an AI from the findings and are not findings. If ai.state is not generated or cached, say in one line that AI hypotheses are unavailable right now and carry on.',
+        ],
+      };
+    },
+
+    async checkClaim(payload = {}) {
+      const r = await checkClaimAgainstStore({
+        store,
+        canViewIssues,
+        contractId: payload.contractId,
+        claim: {
+          workCompleted: payload.workCompleted,
+          outcomeImproved: payload.outcomeImproved,
+          targetAchieved: payload.targetAchieved,
+          causedByWork: payload.causedByWork,
+          targetBasis: payload.targetBasis,
+        },
+      });
+      if (!r.ok) return r;
+      return {
+        ...r,
+        rules: [
+          ...RULES,
+          'Show each of the four claims with its verdict (verified, contradicted, unknown or not claimed) and its evidence, exactly as given.',
+          'Never mark the causation claim as verified. It is always unknown.',
+          'If an alternative statement is given, offer it as the version the evidence supports. Do not add reasons or causes to it.',
+        ],
       };
     },
   };
