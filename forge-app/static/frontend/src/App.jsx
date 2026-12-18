@@ -117,13 +117,13 @@ function buildVersions(form, amendments) {
   return versions;
 }
 
-function receiptPayload(form, amendments, keysText, csvText) {
+function receiptPayload(form, amendments, keysText, csvText, metricSource = null) {
   return {
     subject: { id: form.id, name: form.name },
     versions: buildVersions(form, amendments),
     contractDate: form.contractDate,
     keys: keysText.split(/[\s,]+/).filter(Boolean),
-    csvText,
+    ...(metricSource ? { metricSource } : { csvText }),
     asOf: form.asOf,
     dataRecordedAt: toIso(form.dataRecordedAt) || null,
   };
@@ -373,7 +373,49 @@ function JiraTab({ keysText, setKeysText, form, evidence, setEvidence }) {
   );
 }
 
-function CsvTab({ csvText, setCsvText, csvResult, setCsvResult }) {
+function MetricSourcePanel({ metricSource, setMetricSource, form }) {
+  const [q, setQ] = useState({ jql: '', dateField: 'created', bucket: 'week', from: '', to: '' });
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const up = (k) => (e) => setQ({ ...q, [k]: e.target.value });
+  const source = { type: 'jira_count', ...q };
+  async function pull() {
+    setBusy(true);
+    const r = await call('pullMetric', { metricSource: source, asOf: form.asOf || undefined });
+    setRes(r.ok ? { ...r, pulledSource: source } : r);
+    setBusy(false);
+  }
+  return (
+    <div className="box info">
+      <h3>Or let the app pull the numbers from Jira</h3>
+      <p className="lead">Counts the issues a JQL query matches in each complete week or day. The app reads Jira itself, so nobody pastes a CSV, and a saved receipt recomputes the series from Jira on the server. It counts only issues you can see. It measures a count (for example bugs created or resolved per week), not a rate or a figure held outside Jira.</p>
+      <label>JQL (no ORDER BY)<textarea rows={2} value={q.jql} onChange={up('jql')} placeholder="project = SUP AND issuetype = Bug" aria-label="Metric JQL" /></label>
+      <div className="row">
+        <label>Count issues by<select value={q.dateField} onChange={up('dateField')} aria-label="Date field"><option value="created">created date</option><option value="resolved">resolved date</option></select></label>
+        <label>Per<select value={q.bucket} onChange={up('bucket')} aria-label="Bucket"><option value="week">week (Monday to Sunday)</option><option value="day">day</option></select></label>
+        <label>From<input type="date" value={q.from} onChange={up('from')} aria-label="From date" /></label>
+        <label>To<input type="date" value={q.to} onChange={up('to')} aria-label="To date" /></label>
+      </div>
+      <div className="row">
+        <button onClick={pull} disabled={busy || !q.jql.trim() || !q.from || !q.to}>Pull series from Jira</button>
+        {metricSource && <button onClick={() => { setMetricSource(null); setRes(null); }}>Use pasted CSV instead</button>}
+      </div>
+      {res && !res.ok && <ErrorBox error={res.error} />}
+      {res?.ok && (
+        <div className="box ok">
+          <strong>{res.rowCount} periods, {res.rows[0].date} to {res.rows[res.rows.length - 1].date}. {res.dataSource.issuesMatched} issues matched.</strong>
+          <p className="mono">{res.rows.map((r) => `${r.date}: ${r.value}`).join('  |  ')}</p>
+          <p className="mono">SHA-256 {res.hash}</p>
+          <p className="note">{res.dataSource.note}</p>
+          <div className="row"><button onClick={() => setMetricSource(res.pulledSource)}>Use this Jira series for the receipt</button></div>
+        </div>
+      )}
+      {metricSource && <p className="note"><strong>The receipt will use the Jira series, not the pasted CSV.</strong> Query: {metricSource.jql}</p>}
+    </div>
+  );
+}
+
+function CsvTab({ csvText, setCsvText, csvResult, setCsvResult, metricSource, setMetricSource, form }) {
   const [busy, setBusy] = useState(false);
   async function onFile(e) {
     const file = e.target.files?.[0];
@@ -400,6 +442,7 @@ function CsvTab({ csvText, setCsvText, csvResult, setCsvResult }) {
           <p className="mono">SHA-256 {csvResult.hash}</p>
         </div>
       )}
+      <MetricSourcePanel metricSource={metricSource} setMetricSource={setMetricSource} form={form} />
     </section>
   );
 }
@@ -555,7 +598,7 @@ function ProofPanel({ proof }) {
   );
 }
 
-function ReceiptTab({ form, amendments, keysText, csvText, preview, setPreview }) {
+function ReceiptTab({ form, amendments, keysText, csvText, metricSource, preview, setPreview }) {
   const [busy, setBusy] = useState(false);
   const [gates, setGates] = useState(null);
   const [saved, setSaved] = useState(null);
@@ -566,14 +609,14 @@ function ReceiptTab({ form, amendments, keysText, csvText, preview, setPreview }
   async function build() {
     setBusy(true);
     setPreview(
-      await call('previewAmendedReceipt', receiptPayload(form, amendments, keysText, csvText)),
+      await call('previewAmendedReceipt', receiptPayload(form, amendments, keysText, csvText, metricSource)),
     );
     setBusy(false);
   }
 
   async function save() {
     setBusy(true);
-    setSaved(await call('saveReceipt', receiptPayload(form, amendments, keysText, csvText)));
+    setSaved(await call('saveReceipt', receiptPayload(form, amendments, keysText, csvText, metricSource)));
     setBusy(false);
   }
 
@@ -584,6 +627,7 @@ function ReceiptTab({ form, amendments, keysText, csvText, preview, setPreview }
       <p className="lead">Computed by the deterministic engine from your contract, live Jira issues and the CSV. A preview is not saved, versioned or published.</p>
       <div className="row"><button onClick={build} disabled={busy}>Build receipt preview</button></div>
       {preview && !preview.ok && <ErrorBox error={preview.error} />}
+      {r && preview.dataSource && <div className="box info"><strong>Outcome data pulled from Jira by the app.</strong><p className="note">{preview.dataSource.issuesMatched} issues matched ({preview.dataSource.issuesCounted} in {preview.dataSource.periods} complete periods up to {preview.dataSource.lastPeriod}). Query: {preview.dataSource.jql}. {preview.dataSource.note}</p></div>}
       {r && <ReceiptBody r={r} stamp="PREVIEW, NOT SAVED" warnings={preview.warnings} />}
       {r && preview.proof && <ProofPanel proof={preview.proof} />}
       {r && (
@@ -1031,6 +1075,16 @@ function SavedTab({ form }) {
       {history?.ok && history.receipts.length > 0 && <ClaimGate key={id} contractId={id} />}
       <div ref={detailRef} className="scroll-anchor" />
       {detail && !detail.ok && <ErrorBox error={detail.error} />}
+      {d?.dataSource && (
+        <div className="box info">
+          <strong>Outcome data was pulled from Jira by the app.</strong>
+          <p className="note">
+            Query: {d.dataSource.jql}. Counted by {d.dataSource.dateField} date per {d.dataSource.bucket}, {d.dataSource.from} to {d.dataSource.to}.
+            {' '}{d.dataSource.issuesMatched} issues matched ({d.dataSource.issuesCounted} in {d.dataSource.periods} complete periods up to {d.dataSource.lastPeriod}). Recorded {d.dataSource.recordedAt}.
+          </p>
+          <p className="note">{d.dataSource.matchesReceipt ? 'This note matches the receipt\'s own data fingerprint.' : 'This note does NOT match the receipt\'s data fingerprint. Do not rely on it.'} {d.dataSource.note}</p>
+        </div>
+      )}
       {d && <ReceiptBody r={d.receipt} stamp={`SAVED, VERSION ${d.receipt.version}`} />}
       {d?.proof && <ProofPanel proof={d.proof} />}
     </section>
@@ -1169,6 +1223,7 @@ function FullApp({ hostShowsTitle = false }) {
   const [evidence, setEvidence] = useState(null);
   const [csvText, setCsvText] = useState('');
   const [csvResult, setCsvResult] = useState(null);
+  const [metricSource, setMetricSource] = useState(null);
   const [preview, setPreview] = useState(null);
   const [amendments, setAmendments] = useState([]);
 
@@ -1198,9 +1253,9 @@ function FullApp({ hostShowsTitle = false }) {
         />
       )}
       {tab === 1 && <JiraTab keysText={keysText} setKeysText={setKeysText} form={form} evidence={evidence} setEvidence={setEvidence} />}
-      {tab === 2 && <CsvTab csvText={csvText} setCsvText={setCsvText} csvResult={csvResult} setCsvResult={setCsvResult} />}
+      {tab === 2 && <CsvTab csvText={csvText} setCsvText={setCsvText} csvResult={csvResult} setCsvResult={setCsvResult} metricSource={metricSource} setMetricSource={setMetricSource} form={form} />}
       {tab === 4 && <SavedTab form={form} />}
-      {tab === 3 && <ReceiptTab form={form} amendments={amendments} keysText={keysText} csvText={csvText} preview={preview} setPreview={setPreview} />}
+      {tab === 3 && <ReceiptTab form={form} amendments={amendments} keysText={keysText} csvText={csvText} metricSource={metricSource} preview={preview} setPreview={setPreview} />}
     </main>
   );
 }
