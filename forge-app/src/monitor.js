@@ -29,9 +29,12 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
     const integrity = h.integrity.find((x) => x.version === latest.version);
     const proof = h.proofs.find((x) => x.version === latest.version);
     if (integrity?.ok !== true || proof?.ok !== true) { skipped += 1; continue; }
-    if (readLive && liveChecked + liveUnreadable < maxLive && Array.isArray(h.linked?.keys) && h.linked.keys.length > 0 && h.linked.keys.length <= 25) {
+    // Only the latest receipt's own issues are compared with it. Earlier versions' issues stay in history.linked for
+    // access control and audit; they are not part of the latest receipt's evidence.
+    const latestKeys = h.latestLinked?.complete === true ? h.latestLinked.keys : null;
+    if (readLive && liveChecked + liveUnreadable < maxLive && Array.isArray(latestKeys) && latestKeys.length > 0 && latestKeys.length <= 25) {
       try {
-        const live = await readLive(h.linked.keys);
+        const live = await readLive(latestKeys);
         const stored = latest.delivery ?? {};
         if (live?.ok === true && live.delivery) {
           liveChecked += 1;
