@@ -5,4 +5,6 @@ export { OUTCOME_STATUS, computeOutcome, validateOutcomeContract } from './outco
 export { DELIVERY_STATUS, computeDelivery } from './delivery.js';
 export { ATTRIBUTION_NOTE, buildHeadline, buildReceiptCore, canonicalJson, nextReceiptVersion } from './receipt.js';
 export { ENGINE_ID, PRIOR_ENGINE_IDS, PROMISE_KIND, buildAmendedReceiptCore, diffContracts, evaluateCommitments, summarizeCommitments, verifyAmendedReceipt } from './amendments.js';
+export { CLAIM_KEYS, CLAIM_OVERALL, CLAIM_VERDICT, CAUSATION_NOTE, TARGET_BASIS, evaluateClaim, normalizeClaim } from './claims.js';
 export { PROOF_SCHEMA, buildProofPackage, verifyProofPackage } from './proof.js';
+export { ACTION_STATUS, FINDING_KIND, INVESTIGATION_SCHEMA, STATUS_LINE, investigateReceipt } from './investigate.js';
