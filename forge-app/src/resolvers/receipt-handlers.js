@@ -12,10 +12,19 @@ import { investigateAgainstStore } from '../investigation.js';
 
 const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
 
-export function createReceiptHandlers({ preview, store, canViewIssues, findChildren, hypothesize = null, now = () => new Date() }) {
+export function createReceiptHandlers({ preview, store, canViewIssues, findChildren, hypothesize = null, seals = null, now = () => new Date() }) {
   const subjectOf = (id) => ({ type: 'contract', id: typeof id === 'string' ? id.trim() : id });
 
   return {
+    /**
+     * Seals the promise before any result exists: the app stores a fingerprint of each contract version with its own
+     * clock. Needs no Jira work, and stores no contract content. See seals.js for what a seal does and does not show.
+     */
+    async sealPromise(payload = {}, ctx = {}) {
+      if (!seals) return fail('SEALS_UNAVAILABLE', 'Sealing is not available.');
+      return seals.seal({ contractId: payload?.subject?.id, versions: payload?.versions, by: ctx.accountId ?? null, nowIso: now().toISOString() });
+    },
+
     async saveReceipt(payload = {}) {
       const subject = subjectOf(payload?.subject?.id);
       // Each attempt reads the contract's versions, checks the saver may see all the Jira work they link to, and then
@@ -82,7 +91,10 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
       const h = await store.history(subjectOf(subjectId));
       if (!h.ok || h.receipts.length === 0) return h;
       const gate = await checkAccess(canViewIssues, h.linked);
-      return gate.ok ? h : gate;
+      if (!gate.ok) return gate;
+      if (!seals) return h;
+      const witness = await seals.witness({ receipt: h.receipts[h.receipts.length - 1], firstSavedAt: h.receipts[0]?.createdAt });
+      return { ...h, witness: witness.ok ? witness : null };
     },
 
     /**

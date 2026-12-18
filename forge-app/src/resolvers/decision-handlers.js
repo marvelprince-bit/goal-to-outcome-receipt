@@ -18,6 +18,14 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
     return { ...loaded, linked: h.linked?.keys ?? [] };
   };
 
+  // An approval or a task must attach to an investigation of the receipt as it stands now. If a newer version or
+  // different evidence exists, the digest no longer matches and nothing can be decided or created from the old one.
+  const currentOnly = (g, digest) => {
+    const fresh = investigateReceipt({ receipt: g.receipt, receiptVerified: g.verified });
+    if (!fresh.ok || fresh.digest !== digest) return fail('STALE', 'The evidence changed since this investigation. Investigate again before deciding.');
+    return null;
+  };
+
   return {
     /** Past investigations of one contract with their decisions, newest first. */
     async listInvestigations({ subjectId } = {}) {
@@ -49,6 +57,8 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
     async decideAction({ subjectId, digest, actionId, status, note } = {}, ctx = {}) {
       const g = await gated(subjectId);
       if (!g.ok) return g;
+      const stale = currentOnly(g, digest);
+      if (stale) return stale;
       const r = await decisions.decide({ contractId: g.id, digest, actionId, status, by: ctx.accountId ?? null, note, nowIso: now().toISOString() });
       if (!r.ok) return r;
       const d = await decisions.decisionsFor(g.id, digest);
@@ -58,6 +68,8 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
     async createTask({ subjectId, digest, actionId } = {}, ctx = {}) {
       const g = await gated(subjectId);
       if (!g.ok) return g;
+      const stale = currentOnly(g, digest);
+      if (stale) return stale;
       const r = await createApprovedTask({ decisions, kv, jira, contractId: g.id, digest, actionId, linkedKeys: g.linked, by: ctx.accountId ?? null, nowIso: now().toISOString(), nowMs: now().getTime() });
       if (!r.ok) return r;
       const d = await decisions.decisionsFor(g.id, digest);
@@ -76,14 +88,29 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
         const latest = h.receipts[h.receipts.length - 1].version;
         const inv = await decisions.listInvestigations(s.id, 5);
         const rec = inv.ok ? inv.records.find((r) => r.version === latest) : null;
-        if (!rec) continue;
-        const d = await decisions.decisionsFor(s.id, rec.digest);
-        const undecided = rec.investigation.actions.filter((a) => {
-          const cur = d.actions[a.id]?.current?.status;
-          return !cur || cur === DECISION_STATUS.NEEDS_MORE;
+        let undecided = [];
+        if (rec) {
+          const d = await decisions.decisionsFor(s.id, rec.digest);
+          undecided = rec.investigation.actions.filter((a) => {
+            const cur = d.actions[a.id]?.current?.status;
+            return !cur || cur === DECISION_STATUS.NEEDS_MORE;
+          });
+        }
+        // The monitor's live reading of the linked work: has delivery changed since this receipt was saved?
+        const drift = await decisions.getDrift(s.id);
+        const deliveryChanged = drift?.changed === true && drift.version === latest;
+        if (undecided.length === 0 && !deliveryChanged) continue;
+        items.push({
+          contractId: s.id,
+          version: latest,
+          digest: rec?.digest ?? null,
+          source: rec?.source ?? 'monitor',
+          recordedAt: rec?.createdAt ?? drift?.checkedAt ?? null,
+          undecided: undecided.length,
+          shortfall: rec?.investigation.gap?.shortfall ?? null,
+          deliveryChanged,
+          drift: deliveryChanged ? { checkedAt: drift.checkedAt, stored: drift.stored, live: drift.live } : null,
         });
-        if (undecided.length === 0) continue;
-        items.push({ contractId: s.id, version: latest, digest: rec.digest, source: rec.source, recordedAt: rec.createdAt, undecided: undecided.length, shortfall: rec.investigation.gap?.shortfall ?? null });
       }
       return { ok: true, items, monitor: await decisions.getHeartbeat() };
     },
