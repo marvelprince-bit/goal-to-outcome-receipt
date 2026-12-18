@@ -14,6 +14,8 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
   const gated = async (contractId) => {
     const loaded = await loadLatestVerified({ store, canViewIssues, contractId });
     if (!loaded.ok) return loaded;
+    // Nothing is decided, created or shown as pending on a history that does not check out as a whole.
+    if (loaded.verified !== true) return fail('RECEIPT_NOT_VERIFIED', 'This receipt history did not pass its check, so its investigations and actions are not available. Open its history on the Saved receipts tab to see why.');
     const h = await store.history({ type: 'contract', id: loaded.id });
     return { ...loaded, linked: h.linked?.keys ?? [] };
   };
@@ -84,6 +86,8 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
       for (const s of list.subjects.slice(0, 30)) {
         const h = await store.history({ type: 'contract', id: s.id });
         if (!h.ok || h.receipts.length === 0) continue;
+        // A history that does not check out is not a to-do list; it shows as failed on the Saved receipts list instead.
+        if (h.chainVerified !== true) continue;
         if (!(await checkAccess(canViewIssues, h.linked, h.sources)).ok) continue;
         const latest = h.receipts[h.receipts.length - 1].version;
         const inv = await decisions.listInvestigations(s.id, 5);
