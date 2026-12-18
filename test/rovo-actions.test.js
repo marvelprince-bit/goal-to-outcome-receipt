@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHandlers } from '../forge-app/src/resolvers/handlers.js';
@@ -130,12 +131,11 @@ describe('rovo agent actions', () => {
 
 describe('agent manifest and prompt', () => {
   it('declares only GET actions wired to exported functions, and the prompt carries the non-negotiable rules', async () => {
-    const fs = await import('node:fs');
     const m = fs.readFileSync(new URL('../forge-app/manifest.yml', import.meta.url), 'utf8');
     const verbs = [...m.matchAll(/actionVerb: (\w+)/g)].map((x) => x[1]);
-    assert.deepEqual(verbs, ['GET', 'GET', 'GET']);
+    assert.deepEqual(verbs, ['GET', 'GET', 'GET', 'GET', 'GET']);
     const exported = Object.keys(await import('../forge-app/src/rovo/index.js'));
-    for (const fn of ['listReceipts', 'getReceipt', 'checkDelivery']) {
+    for (const fn of ['listReceipts', 'getReceipt', 'checkDelivery', 'checkClaim', 'investigateGap']) {
       assert.ok(exported.includes(fn));
       assert.match(m, new RegExp(`handler: index\\.${fn}`));
     }
@@ -153,5 +153,113 @@ describe('verdict labels for people', () => {
     const { summarizeReceipt } = await import('../forge-app/src/rovo/actions.js');
     const s = summarizeReceipt({ subject: { id: 'X' }, version: 1, verdict: { delivery: 'not_completed', outcome: 'insufficient_evidence' }, delivery: {}, outcome: {} }, { ok: true, problems: [] }, { ok: true, problems: [] }, true);
     assert.deepEqual(s.verdictLabel, { delivery: 'Not completed', outcome: 'Insufficient evidence' });
+  });
+});
+
+describe('rovo checkClaim', () => {
+  it('rejects the executive claim as written against a saved receipt, and never verifies causation', async () => {
+    const { save, actions } = setup();
+    await save.saveReceipt(payload('RET-1'));
+    const r = await actions.checkClaim({ contractId: 'RET-1', workCompleted: true, outcomeImproved: true, targetAchieved: true, causedByWork: true });
+    assert.equal(r.ok, true);
+    assert.ok(['rejected_as_written', 'not_fully_supported'].includes(r.overall));
+    const cause = r.claims.find((c) => c.claim === 'causedByWork');
+    assert.equal(cause.verdict, 'unknown');
+    assert.match(r.supportedStatement, /not established/);
+    assert.match(r.scope, /changed nothing/);
+  });
+  it('validates inputs and writes nothing', async () => {
+    const { kv, save, actions } = setup();
+    await save.saveReceipt(payload('RET-1'));
+    const before = JSON.stringify(await kv.dump?.());
+    assert.equal((await actions.checkClaim({ contractId: '../x' })).error.code, 'CONTRACT_ID_INVALID');
+    assert.equal((await actions.checkClaim({ contractId: 'NOPE-1', targetAchieved: true })).error.code, 'NOT_FOUND');
+    assert.equal((await actions.checkClaim({ contractId: 'RET-1', targetAchieved: 'maybe' })).error.code, 'CLAIM_INVALID');
+    assert.equal(JSON.stringify(await kv.dump?.()), before);
+  });
+  it('a claim with a causation sentence only is unknown, not supported', async () => {
+    const { save, actions } = setup();
+    await save.saveReceipt(payload('RET-1'));
+    const r = await actions.checkClaim({ contractId: 'RET-1', causedByWork: true });
+    assert.equal(r.overall, 'not_fully_supported');
+  });
+});
+
+describe('rovo investigateGap', () => {
+  it('investigates a saved receipt, proposes only pending review actions and writes nothing', async () => {
+    const { kv, save, actions } = setup();
+    await save.saveReceipt(payload('RET-1'));
+    const r = await actions.investigateGap({ contractId: 'RET-1' });
+    assert.equal(r.ok, true);
+    assert.match(r.status, /Pending approval/);
+    assert.ok(r.findings.length > 0);
+    assert.ok(r.actions.every((a) => a.status === 'pending_approval'));
+    assert.deepEqual(r.hypotheses, []);
+    assert.match(r.scope, /changed nothing/);
+    assert.equal((await actions.investigateGap({ contractId: '../x' })).error.code, 'CONTRACT_ID_INVALID');
+    assert.equal((await actions.investigateGap({ contractId: 'NOPE-1' })).error.code, 'NOT_FOUND');
+  });
+});
+
+describe('investigateGap with AI hypotheses', () => {
+  const good = { statement: 'Onboarding drop-off may explain part of the remaining gap.', testToRun: 'Compare onboarding completion for retained and lost customers.', evidenceNeeded: 'Step level onboarding completion data.', basedOn: ['measure'] };
+  const llmOk = async () => ({ choices: [{ message: { tool_calls: [{ function: { name: 'submit_hypotheses', arguments: JSON.stringify({ hypotheses: [good] }) } }] } }] });
+  const withLlm = async (llm) => {
+    const { generateHypotheses } = await import('../forge-app/src/hypotheses.js');
+    const s = setup();
+    const actions = createAgentActions({ store: s.store, getDeliveryEvidence: () => ({ ok: false }), hypothesize: (inv) => generateHypotheses({ inv, llm, kv: s.kv }) });
+    await s.save.saveReceipt(payload('RET-1'));
+    return { ...s, actions };
+  };
+  it('adds untested hypotheses beside the deterministic investigation, not inside it', async () => {
+    const { actions } = await withLlm(llmOk);
+    const r = await actions.investigateGap({ contractId: 'RET-1' });
+    assert.equal(r.ai.state, 'generated');
+    assert.equal(r.ai.hypotheses[0].label, 'untested_hypothesis');
+    assert.deepEqual(r.hypotheses, []);
+  });
+  it('the investigation is unchanged when the model fails', async () => {
+    const { actions } = await withLlm(async () => { throw new Error('down'); });
+    const r = await actions.investigateGap({ contractId: 'RET-1' });
+    assert.equal(r.ok, true);
+    assert.equal(r.ai.state, 'unavailable');
+    assert.ok(r.findings.length > 0);
+  });
+  it('the digest does not depend on whether the AI ran', async () => {
+    const a = await (await withLlm(llmOk)).actions.investigateGap({ contractId: 'RET-1' });
+    const b = await (await withLlm(null)).actions.investigateGap({ contractId: 'RET-1' });
+    assert.equal(a.digest, b.digest);
+  });
+});
+
+describe('manifest rules the Forge linter enforces', () => {
+  const m = fs.readFileSync(new URL('../forge-app/manifest.yml', import.meta.url), 'utf8');
+  it('no description line is over 255 characters, and no plain description contains ": "', () => {
+    for (const line of m.split('\n')) {
+      const d = /^\s*description: (.*)$/.exec(line);
+      if (!d) continue;
+      assert.ok(d[1].length <= 255, `description too long (${d[1].length}): ${d[1].slice(0, 60)}`);
+      if (!/^["'>|]/.test(d[1])) assert.ok(!d[1].includes(': '), `colon-space breaks YAML: ${d[1].slice(0, 60)}`);
+    }
+  });
+});
+
+describe('conversation starters', () => {
+  it('are plain sentences: a colon-space would make YAML read them as a key and a value', () => {
+    const m = fs.readFileSync(new URL('../forge-app/manifest.yml', import.meta.url), 'utf8');
+    const block = m.split('conversationStarters:')[1].split('followUpPrompt:')[0];
+    for (const line of block.split('\n').filter((l) => l.trim().startsWith('- '))) {
+      assert.ok(!line.slice(line.indexOf('- ') + 2).includes(': '), `colon in starter: ${line.trim()}`);
+    }
+  });
+});
+
+describe('conversation starter length', () => {
+  it('each starter is at most 85 characters, the linter limit', () => {
+    const m = fs.readFileSync(new URL('../forge-app/manifest.yml', import.meta.url), 'utf8');
+    const block = m.split('conversationStarters:')[1].split('followUpPrompt:')[0];
+    for (const line of block.split('\n').filter((l) => l.trim().startsWith('- '))) {
+      assert.ok(line.slice(line.indexOf('- ') + 2).length <= 85, `starter too long: ${line.trim()}`);
+    }
   });
 });
