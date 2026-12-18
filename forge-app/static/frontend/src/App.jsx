@@ -1082,7 +1082,9 @@ function SavedTab({ form }) {
             Query: {d.dataSource.jql}. Counted by {d.dataSource.dateField} date per {d.dataSource.bucket}, {d.dataSource.from} to {d.dataSource.to}.
             {' '}{d.dataSource.issuesMatched} issues matched ({d.dataSource.issuesCounted} in {d.dataSource.periods} complete periods up to {d.dataSource.lastPeriod}). Recorded {d.dataSource.recordedAt}.
           </p>
-          <p className="note">{d.dataSource.matchesReceipt ? 'This note matches the receipt\'s own data fingerprint.' : 'This note does NOT match the receipt\'s data fingerprint. Do not rely on it.'} {d.dataSource.note}</p>
+          <p className="note">{d.dataSource.sealed
+            ? (d.dataSource.matchesReceipt ? 'This source is sealed inside the saved version: changing it breaks the version\'s check. Only people who can see the same issues can open this receipt.' : 'This source does NOT match the sealed version. Do not rely on it.')
+            : (d.dataSource.matchesReceipt ? 'This is a recorded note from an earlier app version. It is not sealed, so it could have been changed after saving.' : 'This recorded note does NOT match the receipt\'s data fingerprint. Do not rely on it.')} {d.dataSource.note}</p>
         </div>
       )}
       {d && <ReceiptBody r={d.receipt} stamp={`SAVED, VERSION ${d.receipt.version}`} />}
