@@ -1,5 +1,5 @@
 modules:
-  # Hourly check of saved receipts. Reads only the app's own storage, records investigations for people to decide on.
+  # Hourly check of saved receipts. Re-verifies them, re-reads the linked Jira work read only as the app, and records investigations and delivery changes for people to decide on.
   scheduledTrigger:
     - key: outcome-monitor
       function: monitor
@@ -47,6 +47,17 @@ modules:
         - Help me write an outcome contract before we start
       followUpPrompt: Suggest up to three short follow-up questions the receipt can answer, such as the calculation, the promise amendments, the integrity check or another saved receipt. Never suggest a question about what caused the outcome.
       actions:
+        - list-outcome-receipts
+        - get-outcome-receipt
+        - check-jira-delivery
+        - check-outcome-claim
+        - investigate-outcome-gap
+  # Same five read-only actions, exposed as tools to Rovo Studio agents and, once an admin turns it on, to external MCP clients.
+  # Only one rovo:mcp module is allowed per app. Tools run as the calling user, so Jira permissions still apply.
+  rovo:mcp:
+    - key: outcome-receipt-mcp
+      name: Outcome Receipts
+      tools:
         - list-outcome-receipts
         - get-outcome-receipt
         - check-jira-delivery
@@ -166,6 +177,14 @@ resources:
 app:
   # PLACEHOLDER. Run `forge register` inside forge-app/ to replace this with a real app id.
   id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  # Required when the manifest has a rovo:mcp module. Limits: tag 8 chars, description 100 chars, keywords 50 chars combined.
+  rovo:
+    tag: gtor
+    description: Check whether Jira work delivered and whether the goal outcome moved, from verified receipts
+    keywords:
+      - outcomes
+      - receipts
+      - audit
   runtime:
     name: nodejs24.x
   compatibility:
