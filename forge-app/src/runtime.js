@@ -44,12 +44,18 @@ export const searchIssuesRaw = (jql, maxResults) =>
       headers: { Accept: 'application/json' },
     });
 
+// One page of an enhanced JQL search for the metric source, as the user. Reads one date field only.
+export const searchPageRaw = (jql, nextPageToken, field) =>
+  nextPageToken
+    ? api.asUser().requestJira(route`/rest/api/3/search/jql?jql=${jql}&maxResults=100&fields=${field}&nextPageToken=${nextPageToken}`, { headers: { Accept: 'application/json' } })
+    : api.asUser().requestJira(route`/rest/api/3/search/jql?jql=${jql}&maxResults=100&fields=${field}`, { headers: { Accept: 'application/json' } });
+
 // Teamwork Graph (Preview), as the user. Results are permission-filtered by Atlassian.
 export const requestGraph = (query, variables) => api.asUser().requestTeamworkGraph(query, variables);
 
 const kv = createForgeKv();
 export const store = createReceiptStore(kv);
-export const base = createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, goalCache: kv });
+export const base = createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw, requestGraph, goalCache: kv });
 // Untested hypotheses from the Forge LLM, fenced and cached by hypotheses.js. Any failure falls back to nothing.
 // The package is loaded on first use: it needs the Forge runtime, and a problem with it must never affect anything else.
 const llm = async (prompt) => (await import('@forge/llm')).chat(prompt);
