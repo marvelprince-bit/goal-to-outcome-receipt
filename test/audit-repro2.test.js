@@ -166,3 +166,24 @@ describe('audit #14: a stated baseline the data does not confirm is flagged', ()
     assert.match(r.warnings.join(' '), /does not confirm that starting level/);
   });
 });
+
+import { createDecisionHandlers } from '../forge-app/src/resolvers/decision-handlers.js';
+import { createDecisionStore } from '../forge-app/src/decisions.js';
+describe('a rewritten history is not a to-do list', () => {
+  it('needs-attention skips it and decisions on it are refused', async () => {
+    const kv = memoryKv();
+    const old = createReceiptStore(kv, { legacyNoPromiseCheck: true });
+    const h = createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store: old });
+    const single = (target, extra = '') => ({ ...payload(extra), versions: [{ approvedAt: '2026-03-31T10:00:00Z', contract: { ...amendmentDemo.versions[0].contract, target: { value: target } } }] });
+    await h.saveReceipt(single(80));
+    await h.saveReceipt(single(78, '\n2026-07-09,74'));
+    const store = createReceiptStore(kv);
+    const d = createDecisionHandlers({ store, decisions: createDecisionStore(kv), kv, jira: {} });
+    const att = await d.listNeedsAttention();
+    assert.equal(att.ok, true);
+    assert.equal(att.items.length, 0);
+    const r = await d.listInvestigations({ subjectId: 'R-1' });
+    assert.equal(r.ok, false);
+    assert.equal(r.error.code, 'RECEIPT_NOT_VERIFIED');
+  });
+});
