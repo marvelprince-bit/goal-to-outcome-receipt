@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { call, openUrl, where } from './api.js';
 import { helpFor } from './errors.js';
 
-const TABS = ['Outcome contract', 'Jira evidence', 'CSV outcome', 'Receipt preview', 'Saved receipts'];
+const TABS = ['1. Outcome contract', '2. Jira evidence', '3. Outcome data', '4. Receipt preview', 'Saved receipts'];
 const today = () => new Date().toISOString().slice(0, 10);
 
 const INITIAL_FORM = {
@@ -458,6 +458,20 @@ function Verdict({ label: title, value, detail }) {
 }
 
 const pctText = (x) => (typeof x === 'number' && Number.isFinite(x) ? `${Math.round(x * 100)}%` : null);
+const r2 = (x) => Math.round(x * 100) / 100;
+/** Progress in words. Past the target it says by how much, never "189% of the way". */
+function progressWords(progress, mean, target, which = '') {
+  if (typeof progress !== 'number' || !Number.isFinite(progress)) return null;
+  const t = typeof target === 'number' ? target : target?.value;
+  if (progress >= 1) return typeof mean === 'number' && typeof t === 'number' ? `Reached the ${which}target: ${r2(mean)} against ${r2(t)}` : `Reached the ${which}target`;
+  if (progress < 0) return `Moved away from the ${which}target`;
+  return `${pctText(progress)} of the way to the ${which}target`;
+}
+const progressFromText = (txt, which = '') => {
+  const n = Number(String(txt ?? '').replace('%', ''));
+  if (!Number.isFinite(n)) return null;
+  return n >= 100 ? `Reached the ${which}target` : n < 0 ? `Moved away from the ${which}target` : `${Math.round(n)}% of the way to the ${which}target`;
+};
 
 /** The receipt itself, identical for a preview and a saved version, so what is saved is exactly what was shown. */
 /** Baseline, observed result and each promise's target on one scale. Each target is drawn with the result measured for it. */
@@ -548,7 +562,7 @@ function MetricsPanel({ r }) {
           {versions.map((v) => (
             <g key={v.v}>
               <circle cx={X(v.at)} cy={Y(v.target)} r="5" fill="#c25100" />
-              <text x={X(v.at)} y={Y(v.target) - 10} textAnchor="middle" fontSize="12" fontWeight="600" fill="#172b4d">{Math.round(v.target * 100) / 100}</text>
+              <text x={X(v.at) + 9} y={Y(v.target) + 4} textAnchor="start" fontSize="12" fontWeight="600" fill="#172b4d">{Math.round(v.target * 100) / 100}</text>
               <text x={X(v.at)} y="112" textAnchor="middle" fontSize="11" fill="#5e6c84">v{v.v}, {new Date(v.at).toISOString().slice(0, 10)}</text>
             </g>
           ))}
@@ -575,11 +589,11 @@ function MetricsPanel({ r }) {
         )}
         {prog !== null && (
           <figure className="metric-card">
-            <figcaption><strong>Progress to target</strong> {pctText(prog)}</figcaption>
-            <div className="stack" role="img" aria-label={`${pctText(prog)} of the way to the target`}>
+            <figcaption><strong>Progress to target</strong> {prog >= 1 ? 'Reached' : prog < 0 ? 'Moved away' : pctText(prog)}</figcaption>
+            <div className="stack" role="img" aria-label={progressWords(prog, o.observation?.mean, o.target) ?? ''}>
               <span style={{ width: bar(prog), background: prog >= 1 ? '#1f845a' : '#0c66e4' }} />
             </div>
-            <p className="note">{prog >= 1 ? 'The target was reached.' : 'Share of the movement the target asked for that was observed.'}</p>
+            <p className="note">{prog >= 1 ? `${progressWords(prog, o.observation?.mean, o.target)}.` : prog < 0 ? 'The measure moved the other way from what the target asked for.' : 'Share of the movement the target asked for that was observed.'}</p>
           </figure>
         )}
       </div>
@@ -592,7 +606,7 @@ function ReceiptBody({ r, stamp, warnings }) {
   const d = r.delivery ?? {};
   const o = r.outcome ?? {};
   const drift = r.commitments?.drift;
-  const progress = pctText(o.progress);
+  const progress = progressWords(o.progress, o.observation?.mean, o.target, drift?.differs ? 'current ' : '');
   return (
     <article className="receipt">
       <span className="stamp">{stamp}</span>
@@ -600,7 +614,7 @@ function ReceiptBody({ r, stamp, warnings }) {
       <p className="headline">{r.headline}</p>
       <div className="verdicts">
         <Verdict label="Delivery" value={r.verdict.delivery} detail={typeof d.total === 'number' ? `${d.done} of ${d.total} linked work items done` : null} />
-        <Verdict label="Outcome" value={r.verdict.outcome} detail={progress ? `${progress} of the way to the ${drift?.differs ? 'current ' : ''}target` : null} />
+        <Verdict label="Outcome" value={r.verdict.outcome} detail={progress} />
       </div>
       {drift?.differs && (
         <p className="note">The outcome verdict is against the current promise. Against the original promise it is {label(drift.originalStatus).toLowerCase()}.</p>
@@ -725,7 +739,8 @@ function ReceiptTab({ form, amendments, keysText, csvText, metricSource, preview
           )}
         </div>
       )}
-      <h3>Integration gates</h3>
+      <details className="gates-box">
+      <summary>What this app connects to</summary>
       <ul className="gates">
         {gates?.map((g) => (
           <li key={g.id}>
@@ -734,6 +749,7 @@ function ReceiptTab({ form, amendments, keysText, csvText, metricSource, preview
           </li>
         )) ?? <li>Loading...</li>}
       </ul>
+      </details>
     </section>
   );
 }
@@ -1085,13 +1101,14 @@ function SavedTab({ form }) {
       {list?.ok && list.receipts.length > 0 && (
         <ul className="saved-list">
           {list.receipts.map((x) => {
-            const trusted = x.verification.receiptVerified && x.verification.proofVerified;
+            const trusted = x.verification.receiptVerified && x.verification.proofVerified && x.verification.everyVersionVerified !== false;
+            const rewritten = (x.verification.problems ?? []).some((p) => /PROMISE_REWRITTEN/.test(p));
             return (
               <li key={x.contractId}>
                 <button className={`saved-item ${history?.ok && id === x.contractId ? 'current' : ''}`} onClick={() => load(x.contractId)} disabled={busy}>
                   <span className="saved-name"><strong>{x.contractName ?? x.contractId}</strong> <small>{x.contractId}, {x.versions} version{x.versions > 1 ? 's' : ''}, saved {fmtWhen(x.savedAt)}</small></span>
                   <span className="saved-verdicts">Delivery: {label(x.verdict.delivery)}. Outcome: {label(x.verdict.outcome)}.{x.promise?.drift?.differs ? ' Promise changed.' : ''}</span>
-                  <Pill ok={trusted} legacy={x.verification.legacy} yes="verified" no="failed its check" />
+                  <Pill ok={trusted} legacy={x.verification.legacy} yes="verified" no={rewritten ? 'promise rewritten' : 'failed its check'} />
                 </button>
               </li>
             );
@@ -1109,7 +1126,7 @@ function SavedTab({ form }) {
       {history?.ok && history.receipts.length > 0 && (
         <>
           <div className={`box ${history.allVerified && history.proofs.every((p) => p.ok) ? 'ok' : 'error'}`}>
-            <strong>{history.allVerified && history.proofs.every((p) => p.ok) ? `Every version of ${id} checks out` : 'A stored version failed its check'}</strong>
+            <strong>{history.allVerified && history.proofs.every((p) => p.ok) ? `Every version of ${id} checks out` : history.integrity.some((i) => (i.problems ?? []).some((p) => /PROMISE_REWRITTEN/.test(p))) ? 'A version changed a promise that an earlier version recorded, without an amendment. Do not rely on this history.' : 'A stored version failed its check'}</strong>
           </div>
           {history.witness?.summary && (
             <div className={`box ${history.witness.versions?.[0]?.sealed && history.witness.versions[0].beforeWindowOpened ? 'ok' : 'info'}`}>
@@ -1262,7 +1279,7 @@ function IssuePanel({ issueKey }) {
     <div className="panel">
       <GoalLine issueKey={issueKey} />
       {r.receipts.map((x) => {
-        const trusted = x.verification.receiptVerified && x.verification.proofVerified;
+        const trusted = x.verification.receiptVerified && x.verification.proofVerified && x.verification.everyVersionVerified !== false;
         return (
           <div className="panel-receipt" key={x.contractId}>
             <div className="issue-head">
@@ -1274,7 +1291,7 @@ function IssuePanel({ issueKey }) {
             <p className="headline">{x.headline}</p>
             <div className="verdicts">
               <div className="verdict"><span>Delivery</span><strong>{label(x.verdict.delivery)}</strong>{x.delivery.completion && <small>{x.delivery.done} of {x.delivery.counted} done</small>}</div>
-              <div className="verdict"><span>Outcome</span><strong>{label(x.verdict.outcome)}</strong>{x.outcome.progressToTarget && <small>{x.outcome.progressToTarget} of the way to the {x.promise?.drift?.differs ? 'current ' : ''}target</small>}</div>
+              <div className="verdict"><span>Outcome</span><strong>{label(x.verdict.outcome)}</strong>{x.outcome.progressToTarget && <small>{progressFromText(x.outcome.progressToTarget, x.promise?.drift?.differs ? 'current ' : '')}</small>}</div>
             </div>
             {x.promise?.drift?.differs && (
               <p className="note">The promise was changed after it was made. Against the original promise the outcome is {label(x.promise.drift.originalStatus).toLowerCase()}.</p>

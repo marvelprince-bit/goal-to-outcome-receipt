@@ -24,6 +24,36 @@ export const ERROR_HELP = {
   NOT_PERMITTED: { title: 'Hidden by Jira permissions', next: 'You cannot see all of the Jira work linked to this contract, so its receipts are not shown. Ask someone with access.' },
   PERMISSION_CHECK_FAILED: { title: 'Permissions could not be checked', next: 'The receipt is not shown until your Jira permissions can be confirmed. Try again.' },
   TOO_MANY_ISSUES: { title: 'Too many issues', next: 'Reduce the list.' },
+  PROMISE_CHANGED: { title: 'A recorded promise cannot be changed', next: 'Keep every earlier version exactly as saved. To change the target or the window, add an amendment on the Outcome contract tab: it is saved as a new, dated version.' },
+  DATE_IN_FUTURE: { title: 'A date is in the future', next: 'Approval times and the as-of date must not be later than now. Check the dates on the Outcome contract tab.' },
+  TOO_MANY_SOURCES: { title: 'This contract has reached its limit of Jira-counted versions', next: 'Nothing was saved. Start a new contract id for later results.' },
+  RECEIPT_TOO_LARGE: { title: 'The receipt is too large to store', next: 'Use fewer outcome rows, or a weekly or monthly series.' },
+  RECEIPT_NOT_VERIFIED: { title: 'The receipt did not pass its check', next: 'Nothing can be checked or investigated against it. Open its history on the Saved receipts tab to see why.' },
+  CLAIM_INVALID: { title: 'The claim could not be read', next: 'Tick at least one statement in the Claim Gate.' },
+  CONTRACT_ID_INVALID: { title: 'Contract id not allowed', next: 'Use letters, digits, dot, underscore or hyphen, for example RET-1.' },
+  JQL_INVALID: { title: 'Jira did not accept the query', next: 'Check the JQL in Jira\'s issue search first. ORDER BY is not allowed here.' },
+  JIRA_FORBIDDEN: { title: 'Jira refused the request', next: 'You may not have permission for this project.' },
+  JIRA_UNREACHABLE: { title: 'Jira could not be reached', next: 'Try again in a moment. Nothing was changed.' },
+  JIRA_ERROR: { title: 'Jira returned an error', next: 'Try again. If it persists, check the query or the issue.' },
+  JIRA_REJECTED: { title: 'Jira rejected the change', next: 'Nothing was changed. Check that you can edit the issue.' },
+  METRIC_SOURCE_INVALID: { title: 'The Jira count settings are not valid', next: 'Check the query, the date field and the date range.' },
+  METRIC_SERIES_INVALID: { title: 'The Jira count could not be turned into a series', next: 'Widen the date range so it covers at least three full periods.' },
+  METRIC_TOO_LARGE: { title: 'Too many issues to count', next: 'Narrow the query or the date range.' },
+  GRAPH_UNAVAILABLE: { title: 'Teamwork Graph is not answering', next: 'It is a Preview service. The last goal you were shown is kept, with when it was confirmed.' },
+  GRAPH_ERROR: { title: 'Teamwork Graph returned an error', next: 'Try again later.' },
+  DECISION_INVALID: { title: 'The decision could not be recorded', next: 'Choose approve, reject or needs more.' },
+  DECISION_LOCKED: { title: 'This action was already decided', next: 'Every decision is kept. Reload to see who decided it and when.' },
+  ACTION_NOT_FOUND: { title: 'Action not found', next: 'Run the investigation again.' },
+  ACTION_FAILED: { title: 'The action could not be completed', next: 'Nothing was changed. Try again.' },
+  NOT_APPROVED: { title: 'This action has not been approved', next: 'Approve it first in the decision center.' },
+  STALE: { title: 'The investigation is out of date', next: 'A newer receipt exists. Run the investigation again.' },
+  SEAL_INVALID: { title: 'The promise could not be sealed', next: 'Check the contract fields and try again.' },
+  SEAL_LIMIT: { title: 'Too many sealed promises for this contract', next: 'Use the promises already sealed.' },
+  SEALS_UNAVAILABLE: { title: 'Promise seals could not be read', next: 'Try again.' },
+  NO_QUERY: { title: 'No query given', next: 'Enter a JQL query.' },
+  NO_PROJECT: { title: 'No project found', next: 'Create a project with a few issues first.' },
 };
 
-export const helpFor = (code) => ERROR_HELP[code] ?? { title: code ?? 'Error', next: '' };
+const human = (code) => { const t = String(code).toLowerCase().replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };
+
+export const helpFor = (code) => ERROR_HELP[code] ?? { title: code ? human(code) : 'Error', next: '' };
