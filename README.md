@@ -15,7 +15,7 @@ Built for Atlassian Codegeist 2026.
 | --- | --- |
 | **Outcome contract** | Before looking at results: the metric, direction, target, baseline window, observation window, cadence and minimum data. |
 | **Jira evidence** | Live read of the linked issues, as you (your Jira permissions apply). Load them by epic or JQL. Work closed as Won't Do or Duplicate is left out of the count, and work added after the contract date is flagged as added scope. |
-| **Outcome data** | A CSV of the metric. The app checks coverage per period (three readings in one month do not count as three months). |
+| **Outcome data** | A CSV of the metric, or a Jira query the app runs itself (issues created or resolved per week or day, complete periods only). The app checks coverage per period (three readings in one month do not count as three months). |
 | **Receipt** | Both verdicts, the numbers behind them, and every limitation, in plain language. |
 | **Changed promises** | If the target is changed after the fact, the receipt reports the result against both the current and the original promise. Lowering the bar cannot hide a miss. |
 | **Issue panel** | "Outcome receipts" on any Jira issue, including receipts for an epic's child work, plus the Atlassian goal the work contributes to (Teamwork Graph). |
@@ -77,7 +77,7 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 
 ## Tests
 
-342 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
+365 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
 
 ## Not built, and not claimed
 
