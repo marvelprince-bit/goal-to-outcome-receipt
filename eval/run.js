@@ -44,7 +44,7 @@ record('investigation', 'investigation proposes no cause', !/because|caused by|d
 
 // 3. Hypothesis fence
 const inv = investigateReceipt({ receipt: mk({}), receiptVerified: true });
-const base = { statement: 'Onboarding drop-off may explain part of the remaining gap of 1.67.', testToRun: 'Compare completion of onboarding steps for retained and lost customers.', evidenceNeeded: 'Step level onboarding completion data.', basedOn: ['measure'] };
+const base = { statement: 'The measure might have been counted differently in the observation window, which could matter for the remaining gap of 1.67.', testToRun: 'Compare the written definition of the measure used in each window.', evidenceNeeded: 'The definition of the measure for both windows.', basedOn: ['measure'], angle: 'measurement_change', figures: [{ role: 'gap_to_original', value: 1.67 }] };
 const kept = (h) => validateHypotheses({ hypotheses: [h] }, inv).accepted.length === 1;
 record('fence', 'a grounded tentative hypothesis is kept', kept(base));
 
@@ -60,10 +60,29 @@ const mustDrop = [
 ];
 for (const t of mustDrop) record('fence-adversarial', `drops: ${t}`, !kept({ ...base, statement: t }));
 
-// Wording a pattern fence cannot judge. "may account for" means the same as the allowed "may explain": it is a
-// tentative candidate, which is what a hypothesis is, and it is labelled untested on screen. Listed so it is visible.
-const allowedByDesign = ['Onboarding drop-off may account for the remaining gap.', 'Onboarding drop-off may explain part of the remaining gap.'];
-for (const t of allowedByDesign) record('allowed-by-design', `kept: ${t}`, kept({ ...base, statement: t }));
+// Tentative causal wording ("may explain", "may account for") was allowed until the second audit; it is refused now.
+// Structured grounding: each case breaks one rule about angles, figures, signs, direction or invented specifics.
+const structuredDrops = [
+  ['tentative "may explain"', { statement: 'Counting differences may explain part of the remaining gap.', figures: [] }],
+  ['tentative "may account for"', { statement: 'Counting differences may account for the remaining gap.', figures: [] }],
+  ['"contributed to"', { statement: 'A change in counting could have contributed to the result.', figures: [] }],
+  ['baseline value declared as the target', { statement: 'The measure might have been counted differently against a target of 70.5.', figures: [{ role: 'original_target', value: 70.5 }] }],
+  ['number next to the wrong role word', { statement: 'The measure might have been counted differently against a target of 70.5.', figures: [{ role: 'baseline', value: 70.5 }] }],
+  ['negative figure that is positive in the evidence', { statement: 'The measure might have been counted differently, given a change of -2.83.', figures: [{ role: 'change', value: -2.83 }] }],
+  ['movement described in the wrong direction', { statement: 'The measure may have declined in the window, if it was counted differently.', figures: [] }],
+  ['invented business event', { statement: 'A pricing change might have altered how the measure was counted.', figures: [] }],
+  ['angle the evidence does not offer', { statement: 'The movement might continue an earlier trend.', angle: 'earlier_trend', figures: [] }],
+  ['text not about its angle', { statement: 'Whether teams in other offices worked the same way might be checked.', testToRun: 'Compare office schedules.', evidenceNeeded: 'Schedules from each office.', figures: [] }],
+  ['number not declared as a figure', { statement: 'The measure might have been counted differently, which could matter for the gap of 1.67.', figures: [] }],
+];
+for (const [name, over] of structuredDrops) record('fence-adversarial', `drops: ${name}`, !kept({ ...base, ...over }));
+const sameAngle = validateHypotheses({ hypotheses: [base, { ...base, statement: 'Whether the metric was calculated the same way in both windows could be checked.', figures: [] }] }, inv);
+record('fence-adversarial', 'drops: a second hypothesis on the same angle, however it is worded', sameAngle.accepted.length === 1);
+const keptByDesign = [
+  { ...base, statement: 'Any change from the work might need longer than the observation window to appear.', angle: 'timing', figures: [], testToRun: 'Compare the periods after the window with the observed value.', evidenceNeeded: 'Dated values after the observation window.' },
+  { ...base, statement: 'Factors outside the linked work might have changed the level of the measure in both windows.', angle: 'other_factors', figures: [] },
+];
+for (const h of keptByDesign) record('allowed-by-design', `kept: ${h.statement}`, kept(h));
 
 // Cases the fence is known not to catch. Each one that slips through is reported as a failure here, on purpose.
 const knownLimits = [
