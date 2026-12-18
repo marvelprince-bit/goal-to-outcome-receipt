@@ -1,8 +1,12 @@
 import api, { route } from '@forge/api';
+import { generateHypotheses } from './hypotheses.js';
 import { createHandlers } from './resolvers/handlers.js';
 import { createReceiptHandlers } from './resolvers/receipt-handlers.js';
 import { createReceiptStore } from './storage/receipt-store.js';
 import { createForgeKv } from './storage/forge-kv.js';
+import { createDecisionStore } from './decisions.js';
+import { createDecisionHandlers } from './resolvers/decision-handlers.js';
+import { monitorTick } from './monitor.js';
 
 // Runs as the signed-in user, so Jira permissions are enforced per person.
 // The fields list is part of the literal route text; only the key is interpolated (and escaped by `route`).
@@ -45,7 +49,13 @@ export const requestGraph = (query, variables) => api.asUser().requestTeamworkGr
 const kv = createForgeKv();
 export const store = createReceiptStore(kv);
 export const base = createHandlers({ fetchIssueRaw, searchIssuesRaw, requestGraph, goalCache: kv });
+// Untested hypotheses from the Forge LLM, fenced and cached by hypotheses.js. Any failure falls back to nothing.
+// The package is loaded on first use: it needs the Forge runtime, and a problem with it must never affect anything else.
+const llm = async (prompt) => (await import('@forge/llm')).chat(prompt);
+const listModels = async () => (await import('@forge/llm')).list();
+export const hypothesize = (inv) => generateHypotheses({ inv, llm, kv, listModels });
 export const receipts = createReceiptHandlers({
+  hypothesize,
   preview: (payload) => base.previewAmendedReceipt(payload),
   store,
   canViewIssues,
@@ -55,3 +65,23 @@ export const receipts = createReceiptHandlers({
     return r.ok ? r.keys : [];
   },
 });
+
+// Creating a task needs the write:jira-work scope and runs as the person who clicked, so Jira's own permissions apply.
+export const jiraWrite = {
+  createIssue: (body) =>
+    api.asUser().requestJira(route`/rest/api/3/issue`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  getIssueTypes: async (projectKey) => {
+    const r = await api.asUser().requestJira(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes`, { headers: { Accept: 'application/json' } });
+    if (r.status !== 200) return [];
+    const j = await r.json();
+    return j.issueTypes ?? j.values ?? [];
+  },
+};
+export const decisions = createDecisionStore(kv);
+export const decisionHandlers = createDecisionHandlers({ store, decisions, kv, canViewIssues, jira: jiraWrite });
+// Scheduled monitor: no user, no Jira, no model. Reads saved receipts and records investigations.
+export const runMonitor = () => monitorTick({ store, decisions });
