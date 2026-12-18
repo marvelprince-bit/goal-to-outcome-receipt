@@ -116,7 +116,7 @@ export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, 
       for (const s of r.subjects.slice(0, maxListed)) {
         if (typeof canViewIssues === 'function') {
           const h = await store.history({ type: 'contract', id: s.id });
-          if (!h.ok || !(await checkAccess(canViewIssues, h.linked)).ok) continue;
+          if (!h.ok || !(await checkAccess(canViewIssues, h.linked, h.sources)).ok) continue;
         }
         visible.push(s);
       }
@@ -136,7 +136,7 @@ export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, 
       const h = await store.history({ type: 'contract', id });
       if (!h.ok) return h;
       if (h.receipts.length === 0) return fail('NOT_FOUND', `No receipt has been saved for contract ${id}.`);
-      const gate = await checkAccess(canViewIssues, h.linked);
+      const gate = await checkAccess(canViewIssues, h.linked, h.sources);
       if (!gate.ok) return gate;
       const latest = h.receipts[h.receipts.length - 1].version;
       let version = latest;
