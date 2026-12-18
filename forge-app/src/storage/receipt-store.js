@@ -201,8 +201,21 @@ function promiseKey(c) {
     direction: v(c.direction), cadence: v(c.cadence),
     baseline: { start: v(c.baseline?.start), end: v(c.baseline?.end), value: v(c.baseline?.value) },
     observation: { start: v(c.observation?.start), end: v(c.observation?.end) },
-    target: v(t), minPoints: v(c.minPoints), maxMissing: v(c.maxMissing),
+    target: v(t), minPoints: v(c.minPoints), maxMissingRatio: v(c.maxMissingRatio ?? c.maxMissing),
   });
+}
+
+/** Names what differs between two promises, for example "target 75 to 80", so a refusal says exactly what changed. */
+function promiseDiff(a, b) {
+  const pa = JSON.parse(promiseKey(a));
+  const pb = JSON.parse(promiseKey(b));
+  const out = [];
+  const walk = (x, y, path) => {
+    if (x && typeof x === 'object' && y && typeof y === 'object') { for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) walk(x[k], y[k], path ? `${path} ${k}` : k); return; }
+    if (JSON.stringify(x) !== JSON.stringify(y)) out.push(`${path} ${x ?? 'not set'} to ${y ?? 'not set'}`);
+  };
+  walk(pa, pb, '');
+  return out.join(', ');
 }
 
 export function promiseBreak(previous, next) {
@@ -212,12 +225,13 @@ export function promiseBreak(previous, next) {
   if (now.length < was.length) return `The saved receipt records ${was.length} contract version${was.length === 1 ? '' : 's'}; this save states only ${now.length}. An amendment cannot be removed.`;
   for (let i = 0; i < was.length; i += 1) {
     if (promiseKey(was[i].contract) !== promiseKey(now[i].contract)) {
+      const what = promiseDiff(was[i].contract, now[i].contract);
       return i === 0
-        ? 'This save changes the original promise. The original contract of a saved receipt cannot be replaced: keep it as version 1 and add the new contract as a later version, so the change is recorded as an amendment.'
-        : `This save changes contract version ${i + 1}, which the saved receipt already records. Earlier versions cannot be edited; add a new later version instead.`;
+        ? `This save changes the original promise (${what}). The original contract of a saved receipt cannot be replaced: keep it as version 1 and add the new contract as a later version, so the change is recorded as an amendment.`
+        : `This save changes contract version ${i + 1} (${what}), which the saved receipt already records. Earlier versions cannot be edited; add a new later version instead.`;
     }
     if (was[i].approvedAt !== null && now[i].approvedAt !== null && was[i].approvedAt !== now[i].approvedAt) {
-      return `This save changes when contract version ${i + 1} was approved. Recorded approval times cannot be edited.`;
+      return `This save changes when contract version ${i + 1} was approved (${was[i].approvedAt} to ${now[i].approvedAt}). Recorded approval times cannot be edited.`;
     }
   }
   return null;
@@ -652,7 +666,10 @@ export function createReceiptStore(kv, { legacyNoPromiseCheck = false } = {}) {
           // Each version must keep every promise the version before it recorded. A version saved before this rule existed
           // that replaced or edited an earlier promise is reported here, so it is never shown as verified.
           const rewritten = previousReceipt ? promiseBreak(previousReceipt, r) : null;
-          if (rewritten) problems.push(`PROMISE_REWRITTEN: version ${n} changes or drops a promise that version ${n - 1} recorded, without recording an amendment.`);
+          if (rewritten) {
+            const detail = (rewritten.match(/\(([^)]*)\)/) ?? [])[1];
+            problems.push(`PROMISE_REWRITTEN: version ${n} changes or drops a promise that version ${n - 1} recorded, without recording an amendment${detail ? ` (${detail})` : ''}.`);
+          }
           previousReceipt = r;
           integrity.push({ version: n, ok: problems.length === 0, problems, legacy: v.legacy, notes: v.notes });
           proofsRaw.push(proof);
