@@ -519,7 +519,7 @@ export function createReceiptStore(kv) {
           proofs.push({ version: n, ...pc });
           previousDigest = proof?.digests?.proof ?? null;
         }
-        return { ok: true, receipts, integrity, proofs, linked: linkedOf(proofsRaw), allVerified: integrity.every((i) => i.ok) };
+        return { ok: true, receipts, integrity, proofs, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok) };
       } catch (e) {
         return fail('STORAGE_UNAVAILABLE', 'Receipt storage could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
       }
