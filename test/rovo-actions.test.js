@@ -263,3 +263,37 @@ describe('conversation starter length', () => {
     }
   });
 });
+
+describe('rovo:mcp module and app.rovo metadata', () => {
+  const m = fs.readFileSync(new URL('../forge-app/manifest.yml', import.meta.url), 'utf8');
+  const lines = m.split('\n');
+  const actionKeys = [...m.matchAll(/^\s+- key: ([\w-]+)\n\s+name: [^\n]*\n\s+function:/gm)].map((x) => x[1]);
+  const block = (start) => {
+    const i = lines.findIndex((l) => l === start);
+    const out = [];
+    for (let n = i + 1; n < lines.length && /^(\s{4,}|\s*$)/.test(lines[n]); n++) out.push(lines[n]);
+    return out;
+  };
+  it('declares exactly one rovo:mcp module whose tools are existing read-only actions', () => {
+    assert.equal(lines.filter((l) => l === '  rovo:mcp:').length, 1);
+    const b = block('  rovo:mcp:');
+    const name = /name: (.*)/.exec(b.join('\n'))[1];
+    assert.ok(name.length <= 30, 'MCP server name is at most 30 characters');
+    const tools = b.filter((l) => /^\s+- [\w-]+$/.test(l)).map((l) => l.trim().slice(2));
+    assert.equal(tools.length, 5);
+    for (const t of tools) {
+      assert.ok(actionKeys.includes(t), `${t} is an action`);
+      assert.ok(t.length < 64);
+    }
+    // every tool is a GET: nothing exposed over MCP can change anything
+    const verbs = [...m.matchAll(/key: ([\w-]+)\n\s+name: [^\n]*\n\s+function: [^\n]*\n\s+actionVerb: (\w+)/g)];
+    for (const [, k, v] of verbs) if (tools.includes(k)) assert.equal(v, 'GET', `${k} must be GET`);
+  });
+  it('app.rovo metadata respects the Forge limits', () => {
+    const b = block('  rovo:').join('\n');
+    assert.ok(/tag: (\w{1,8})\n/.test(b), 'tag is at most 8 characters');
+    assert.ok(/description: (.{1,100})\n/.test(b), 'description is at most 100 characters');
+    const kws = [...b.matchAll(/^\s+- ([\w-]+)$/gm)].map((x) => x[1]);
+    assert.ok(kws.join('').length <= 50, 'keywords total at most 50 characters');
+  });
+});

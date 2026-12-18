@@ -70,3 +70,35 @@ describe('gap investigation', () => {
     assert.ok(ids(r).includes('measure'));
   });
 });
+
+describe('investigation of an amended promise', () => {
+  const ver = (target, mean, status) => ({ contract: { target: { value: target } }, outcome: { status, direction: 'increase', target, baseline: { value: 60 }, observation: { mean, points: 3, periodsCovered: 3, expected: 3 } } });
+  const amendedReceipt = (origTarget, origMean, origStatus, curTarget, curMean, curStatus) => rc({
+    outcome: { status: curStatus, direction: 'increase', target: curTarget, baseline: { value: 60 }, observation: { mean: curMean, points: 3, periodsCovered: 3, expected: 3 }, preexistingTrend: { flagged: false } },
+    commitments: {
+      currentVersion: 2,
+      amendments: [{ from: 1, to: 2, afterDataRecorded: false }],
+      drift: { originalStatus: origStatus, currentStatus: curStatus, differs: origStatus !== curStatus },
+      versions: [{ version: 1, ...ver(origTarget, origMean, origStatus) }, { version: 2, ...ver(curTarget, curMean, curStatus) }],
+    },
+  });
+  it('a raised target does not turn an achieved original into a missed one', () => {
+    // original target 70, observed 72 (achieved); amended to 80 (not achieved)
+    const r = investigateReceipt({ receipt: amendedReceipt(70, 72, 'achieved', 80, 72, 'not_achieved'), receiptVerified: true });
+    const f = r.findings.find((x) => x.id === 'amendment');
+    assert.match(f.detail, /Against the original it is achieved; against the current promise the result is not achieved/);
+    assert.equal(r.gap.shortfallAgainstOriginal, 0);
+    assert.equal(r.gap.shortfallAgainstCurrent, 8);
+    // recovery is worked against the promise that is still missed, and says which
+    assert.equal(r.recovery.basis, 'current');
+    assert.match(r.recovery.explanation, /80/);
+  });
+  it('the original gap uses the original version own measurement, not the amended one', () => {
+    const r = investigateReceipt({ receipt: amendedReceipt(75, 73, 'not_achieved', 72, 76, 'achieved'), receiptVerified: true });
+    assert.equal(r.gap.observed, 73);
+    assert.equal(r.gap.shortfallAgainstOriginal, 2);
+    assert.equal(r.gap.shortfallAgainstCurrent, 0);
+    assert.equal(r.recovery.basis, 'original');
+    assert.match(r.findings.find((x) => x.id === 'measure').detail, /remaining gap to it is 2/);
+  });
+});

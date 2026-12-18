@@ -184,3 +184,80 @@ test('monitor on real saved receipts: records once, repeat run adds nothing, han
   // open a digest the evidence no longer matches
   assert.equal((await h.openInvestigation({ subjectId: 'RET-1', digest: 'c'.repeat(64) })).error.code, 'STALE');
 });
+
+test('stale approvals: once a newer version exists, the old investigation can be neither decided nor turned into a task', async () => {
+  const KEYS = ['GTOR-51', 'GTOR-52', 'GTOR-53'];
+  const MORE = [...KEYS, 'GTOR-54'];
+  const csv = ['date,value', ...amendmentDemo.rows.map((p) => `${p.date},${p.value}`)].join('\n');
+  const kv = memoryKv();
+  const store = createReceiptStore(kv);
+  const dec = createDecisionStore(kv);
+  const jira = fakeJira(Object.fromEntries(MORE.map((k) => [k, respond(200, jiraIssue(k, { created: '2026-01-10T09:00:00.000+0000' }))])));
+  const base = createHandlers({ fetchIssueRaw: jira });
+  const save = createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store });
+  const input = (keys) => ({
+    subject: { id: 'RET-1', name: 'x' },
+    versions: amendmentDemo.versions.map(({ approvedAt, contract }) => ({ approvedAt, contract })),
+    contractDate: amendmentDemo.contractDate, keys, csvText: csv, asOf: amendmentDemo.asOf, dataRecordedAt: amendmentDemo.dataRecordedAt,
+  });
+  assert.equal((await save.saveReceipt(input(KEYS))).ok, true);
+  await monitorTick({ store, decisions: dec });
+  const calls = [];
+  const h = createDecisionHandlers({ store, decisions: dec, kv, canViewIssues: async () => ({ ok: true, allowed: true }), jira: jiraOk(calls) });
+  const rec = (await dec.listInvestigations('RET-1')).records[0];
+  const act = rec.investigation.actions[0];
+  // while it is current, deciding works
+  assert.equal((await h.decideAction({ subjectId: 'RET-1', digest: rec.digest, actionId: act.id, status: 'approved' }, { accountId: 'u' })).ok, true);
+  // new evidence arrives as a second version
+  assert.equal((await save.saveReceipt(input(MORE))).ok, true);
+  assert.equal((await store.history({ type: 'contract', id: 'RET-1' })).receipts.length, 2);
+  const late = await h.decideAction({ subjectId: 'RET-1', digest: rec.digest, actionId: 'x', status: 'approved' }, { accountId: 'u' });
+  assert.equal(late.error.code, 'STALE');
+  const task = await h.createTask({ subjectId: 'RET-1', digest: rec.digest, actionId: act.id }, { accountId: 'u' });
+  assert.equal(task.error.code, 'STALE');
+  assert.equal(calls.length, 0);
+});
+
+test('monitor re-reads linked work live: reports a change since the receipt, never changes the receipt', async () => {
+  const KEYS = ['GTOR-51', 'GTOR-52', 'GTOR-53'];
+  const csv = ['date,value', ...amendmentDemo.rows.map((p) => `${p.date},${p.value}`)].join('\n');
+  const kv = memoryKv();
+  const store = createReceiptStore(kv);
+  const dec = createDecisionStore(kv);
+  const mk = (cat2) => fakeJira(Object.fromEntries(KEYS.map((k) => [k, respond(200, jiraIssue(k, { category: k === 'GTOR-52' ? cat2 : 'done', created: '2026-01-10T09:00:00.000+0000' }))])));
+  const base = createHandlers({ fetchIssueRaw: mk('done') });
+  const save = createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store });
+  const s = await save.saveReceipt({
+    subject: { id: 'RET-1', name: 'x' }, versions: amendmentDemo.versions.map(({ approvedAt, contract }) => ({ approvedAt, contract })),
+    contractDate: amendmentDemo.contractDate, keys: KEYS, csvText: csv, asOf: amendmentDemo.asOf, dataRecordedAt: amendmentDemo.dataRecordedAt,
+  });
+  assert.equal(s.ok, true);
+  const liveSame = createHandlers({ fetchIssueRaw: mk('done') });
+  const liveChanged = createHandlers({ fetchIssueRaw: mk('indeterminate') });
+  const reader = (h) => (keys) => h.getDeliveryEvidence({ keys, contractDate: '2000-01-01', asOf: '2026-12-18' });
+  const h = createDecisionHandlers({ store, decisions: dec, kv, canViewIssues: async () => ({ ok: true, allowed: true }), jira: jiraOk([]) });
+
+  const a = await monitorTick({ store, decisions: dec, readLive: reader(liveSame) });
+  assert.equal(a.liveChecked, 1);
+  assert.equal(a.liveChanged, 0);
+  assert.equal((await dec.getDrift('RET-1')).changed, false);
+
+  const b = await monitorTick({ store, decisions: dec, readLive: reader(liveChanged) });
+  assert.equal(b.liveChanged, 1);
+  const drift = await dec.getDrift('RET-1');
+  assert.equal(drift.changed, true);
+  assert.equal(drift.stored.done, 3);
+  assert.equal(drift.live.done, 2);
+  const att = await h.listNeedsAttention();
+  const item = att.items.find((i) => i.contractId === 'RET-1');
+  assert.equal(item.deliveryChanged, true);
+  assert.equal(item.drift.live.done, 2);
+
+  // a reader that cannot see the work is counted, not guessed at, and a throwing reader does not stop the run
+  const c = await monitorTick({ store, decisions: dec, readLive: async () => ({ ok: false }) });
+  assert.equal(c.liveUnreadable, 1);
+  const d = await monitorTick({ store, decisions: dec, readLive: async () => { throw new Error('boom'); } });
+  assert.equal(d.ok, true);
+  // the saved receipt is untouched
+  assert.equal((await store.history({ type: 'contract', id: 'RET-1' })).receipts.length, 1);
+});

@@ -84,3 +84,25 @@ describe('claim gate', () => {
     assert.deepEqual(a, b);
   });
 });
+
+describe('claim gate with a changed observation window', () => {
+  const v = (target, mean, status, start) => ({ contract: { target: { value: target }, observation: { start } }, outcome: { status, direction: 'increase', target, baseline: { value: 70 }, observation: { mean } } });
+  it('shows each promise with the measurement calculated for that same promise', () => {
+    // original: target 75 over the first window (mean 73); amendment: target 72 over a later window (mean 76)
+    const rc = receipt({
+      outcome: { status: 'achieved', target: 72, baseline: { value: 70 }, observation: { mean: 76 } },
+      commitments: {
+        currentVersion: 2,
+        amendments: [{ from: 1, to: 2 }],
+        drift: { originalStatus: 'not_achieved', currentStatus: 'achieved', differs: true },
+        versions: [{ version: 1, ...v(75, 73, 'not_achieved', '2026-09-01') }, { version: 2, ...v(72, 76, 'achieved', '2026-10-01') }],
+      },
+    });
+    const r = evaluateClaim({ receipt: rc, claim: { targetAchieved: true, outcomeImproved: true }, receiptVerified: true });
+    const ev = row(r, 'targetAchieved').evidence;
+    assert.match(ev, /original promise the target was not achieved \(target 75, observed 73\)/);
+    assert.match(ev, /current promise it is achieved \(target 72, observed 76\)/);
+    assert.doesNotMatch(ev, /target 75, observed 76/);
+    assert.match(row(r, 'outcomeImproved').evidence, /from 70 to 73/);
+  });
+});
