@@ -261,3 +261,29 @@ test('monitor re-reads linked work live: reports a change since the receipt, nev
   // the saved receipt is untouched
   assert.equal((await store.history({ type: 'contract', id: 'RET-1' })).receipts.length, 1);
 });
+
+test('monitor: a receipt saved before the evidence digest existed is "cannot tell", not "changed"', async () => {
+  const KEYS = ['GTOR-61', 'GTOR-62'];
+  const csv = ['date,value', ...amendmentDemo.rows.map((p) => `${p.date},${p.value}`)].join('\n');
+  const kv = memoryKv();
+  const store = createReceiptStore(kv);
+  const dec = createDecisionStore(kv);
+  const jira = fakeJira(Object.fromEntries(KEYS.map((k) => [k, respond(200, jiraIssue(k, { category: 'done', created: '2026-01-10T09:00:00.000+0000' }))])));
+  const base = createHandlers({ fetchIssueRaw: jira });
+  const save = createReceiptHandlers({ preview: (p) => base.previewAmendedReceipt(p), store });
+  const s = await save.saveReceipt({
+    subject: { id: 'OLD-1', name: 'x' }, versions: amendmentDemo.versions.map(({ approvedAt, contract }) => ({ approvedAt, contract })),
+    contractDate: amendmentDemo.contractDate, keys: KEYS, csvText: csv, asOf: amendmentDemo.asOf, dataRecordedAt: amendmentDemo.dataRecordedAt,
+  });
+  assert.equal(s.ok, true);
+  // the live reader returns a digest; the stored receipt is made to look like an older one with no digest
+  const real = await store.history({ type: 'contract', id: 'OLD-1' });
+  const oldStore = { history: async (a) => { const h = await store.history(a); const r = h.receipts.map((x) => ({ ...x, delivery: { ...x.delivery, evidence: undefined } })); return { ...h, receipts: r }; }, listSubjects: (a) => store.listSubjects(a) };
+  const reader = async () => ({ ok: true, delivery: { status: 'completed', done: 2, total: 2, evidence: { digest: 'a'.repeat(64) } } });
+  const out = await monitorTick({ store: oldStore, decisions: dec, readLive: reader });
+  assert.equal(out.liveChanged, 0);
+  const d = await dec.getDrift('OLD-1');
+  assert.equal(d.changed, false);
+  assert.equal(d.comparable, false);
+  assert.ok(real.receipts.length === 1);
+});
