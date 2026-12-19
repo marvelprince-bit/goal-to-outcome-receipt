@@ -35,23 +35,35 @@ export function createSealStore(kv) {
       if (!Array.isArray(versions) || versions.length === 0 || versions.length > 10) return fail('SEAL_INVALID', 'Give between 1 and 10 contract versions.');
       const out = [];
       const existingSeals = await listSeals(kv, contractId);
-      const existingCount = existingSeals.length;
       let added = 0;
       for (let i = 0; i < versions.length; i += 1) {
         const contract = versions[i]?.contract;
         const problems = validateOutcomeContract(contract);
         if (problems.length) return fail('CONTRACT_INVALID', `Version ${i + 1} cannot be sealed: ${problems.join(' ')}`);
         const hash = contractHash(contract);
-        const record = { schema: SEAL_SCHEMA, contractId, hash, sealedAt: nowIso, sealedBy: by ?? null };
+        const record = { schema: SEAL_SCHEMA, contractId, hash, sealedAt: nowIso, sealedBy: by ?? null, slotted: true };
         const already = await kv.get(sealKey(contractId, hash));
         if (already === undefined) {
+          // One request per exact promise goes on to claim a slot. Identical requests at the same moment wait for its
+          // seal instead of each spending a slot of their own.
+          const pendingKey = await claimPending(kv, `sealpending:${contractId}:${hash}`, Date.parse(nowIso));
+          if (!pendingKey) {
+            const settled = await waitFor(() => kv.get(sealKey(contractId, hash)));
+            if (settled) { out.push({ version: i + 1, hash, sealedAt: settled.sealedAt, alreadySealed: true }); continue; }
+            return fail('SEAL_IN_PROGRESS', 'This exact promise is being sealed by another request. Try again in a moment.');
+          }
           // The limits are enforced by claiming a numbered slot, create-only. Counting first and writing later let
-          // simultaneous requests all pass the count; a slot can be claimed by only one of them.
-          if (existingCount + added >= MAX_SEALS_PER_CONTRACT) return fail('SEAL_LIMIT', 'This contract id already has the maximum number of seals.');
-          if (by && !(await claimSlot(kv, `sealslot:${contractId}:a:${by}`, MAX_SEALS_PER_AUTHOR, hash))) {
+          // simultaneous requests all pass the count; a slot can be claimed by only one of them. Seals stored before
+          // slots existed are counted first, so an upgrade does not reset anyone's allowance.
+          const legacyMine = by ? existingSeals.filter((r) => { const v = r?.value ?? r; return v?.sealedBy === by && v?.slotted !== true; }).length : 0;
+          const legacyAll = existingSeals.filter((r) => (r?.value ?? r)?.slotted !== true).length;
+          const release = async () => { try { await kv.delete(pendingKey); } catch { /* best effort */ } };
+          if (by && !(await claimSlot(kv, `sealslot:${contractId}:a:${by}`, MAX_SEALS_PER_AUTHOR, hash, legacyMine))) {
+            await release();
             return fail('SEAL_LIMIT', `You have already sealed ${MAX_SEALS_PER_AUTHOR} versions of this contract id. Use a different id.`);
           }
-          if (!(await claimSlot(kv, `sealslot:${contractId}:t`, MAX_SEALS_PER_CONTRACT, hash))) {
+          if (!(await claimSlot(kv, `sealslot:${contractId}:t`, MAX_SEALS_PER_CONTRACT, hash, legacyAll))) {
+            await release();
             return fail('SEAL_LIMIT', 'This contract id already has the maximum number of seals.');
           }
         }
@@ -101,11 +113,33 @@ export function createSealStore(kv) {
 }
 
 /** Claims the first free numbered slot under prefix (1..max), create-only. False when every slot is taken. */
-async function claimSlot(kv, prefix, max, hash) {
-  for (let n = 1; n <= max; n += 1) {
+async function claimSlot(kv, prefix, max, hash, alreadyUsed = 0) {
+  for (let n = alreadyUsed + 1; n <= max; n += 1) {
     if (await kv.setIfAbsent(`${prefix}:${n}`, { hash })) return true;
   }
   return false;
+}
+
+/** Claims the right to seal one exact promise: the lowest free generation, taking over only from a stale claim. */
+async function claimPending(kv, prefix, nowMs) {
+  const at = Number.isFinite(nowMs) ? nowMs : Date.now();
+  for (let g = 0; g < 20; g += 1) {
+    const key = `${prefix}:${g}`;
+    if (await kv.setIfAbsent(key, { atMs: at })) return key;
+    const holder = await kv.get(key);
+    if (holder && at - (holder.atMs ?? 0) < 30000) return null;
+  }
+  return null;
+}
+
+/** Polls briefly for a value another request is about to write. */
+async function waitFor(read, tries = 10, ms = 100) {
+  for (let i = 0; i < tries; i += 1) {
+    const v = await read();
+    if (v !== undefined && v !== null) return v;
+    await new Promise((r) => setTimeout(r, ms));
+  }
+  return null;
 }
 
 async function listSeals(kv, contractId) {

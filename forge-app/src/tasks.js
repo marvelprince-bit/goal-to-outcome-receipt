@@ -57,6 +57,16 @@ export function projectKeyOf(issueKeys) {
   return p && PROJECT_KEY.test(p) ? p : null;
 }
 
+/** Claims the recovery lock for one stale attempt: the lowest free generation, taking over only from a stale holder. */
+async function claimRecovery(kv, prefix, value, nowMs) {
+  for (let g = 0; g < 20; g += 1) {
+    if (await kv.setIfAbsent(`${prefix}:${g}`, value)) return true;
+    const holder = await kv.get(`${prefix}:${g}`);
+    if (holder && nowMs - (holder.atMs ?? 0) < STALE_MS) return false;
+  }
+  return false;
+}
+
 export async function createApprovedTask({ decisions, kv, jira, contractId, digest, actionId, linkedKeys, by, nowIso, nowMs = Date.now() }) {
   const rec = await decisions.getInvestigation(contractId, digest);
   if (!rec.ok) return rec;
@@ -75,11 +85,11 @@ export async function createApprovedTask({ decisions, kv, jira, contractId, dige
     if (existing?.state === 'creating' && nowMs - (existing.atMs ?? 0) < STALE_MS) return fail('IN_PROGRESS', 'This task is already being created.');
     // Reconcile before any retry: the task carries a label unique to this action, so Jira can say whether it exists.
     const label = actionLabel(contractId, digest, actionId);
-    // Only one person may recover a given stale attempt. The lock is keyed on that attempt's own start time and is
-    // create-only, so two people retrying at once cannot both search, both find nothing and both create.
-    // The lock also carries a two-minute window, so a recovery that crashed while holding it is retried in the next window.
-    const windowNo = Math.floor((nowMs - (existing?.atMs ?? 0)) / STALE_MS);
-    if (!(await kv.setIfAbsent(`${key}:recover:${existing?.atMs ?? 0}:${windowNo}`, { by: by ?? null, at: nowIso }))) {
+    // Only one person may recover a given stale attempt. Recoverers compete for numbered locks, create-only, keyed on the
+    // stale attempt's own start time: everyone tries the same lowest free number, so at most one wins, however close in
+    // time they arrive. A lock is taken over (by claiming the next number) only once it is itself stale, so a recovery
+    // that crashed while holding its lock does not block the task forever, and two takeovers still cannot both win.
+    if (!(await claimRecovery(kv, `${key}:recover:${existing?.atMs ?? 0}`, { by: by ?? null, at: nowIso, atMs: nowMs }, nowMs))) {
       return fail('IN_PROGRESS', 'Someone else is already checking whether this task was created. Try again in a minute.');
     }
     if (typeof jira.findByLabel === 'function' && nowMs - (existing?.atMs ?? 0) >= SETTLE_MS) {
