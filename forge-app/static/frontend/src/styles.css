@@ -238,3 +238,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid rgba(43, 108, 255
   .series-line { animation: none; stroke-dashoffset: 0; } .series-dot, .fade-in { animation: none; opacity: 1; } .kpi, .emap-flow li, .emap-detail, .hyp { animation: none; }
   .emap-flow li::after, .trust i, .pulse { animation: none !important; }
 }
+
+.hero-caution { margin: 12px 2px 0; padding: 8px 12px; border-radius: 10px; background: rgba(217, 130, 43, .16); color: #ffd9a8; font-size: 13px; }
+.hero-caution strong { color: #ffc26b; }

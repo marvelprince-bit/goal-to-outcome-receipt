@@ -152,6 +152,13 @@ export function OutcomeHero({ r, series, trust }) {
         <Kpi title={amended ? 'Original target' : 'Target'} value={origTarget} decimals={dec(origTarget)} chip={word(origStatus)} chipTone={tone(origStatus)} sub={amended ? 'The promise as first recorded' : null} delay={160} />
         {amended && <Kpi title="Amended target" value={curTarget} from={isNum(origTarget) ? origTarget : 0} decimals={dec(curTarget)} chip={word(curStatus)} chipTone={tone(curStatus)} sub="Approved after the original was recorded" delay={240} />}
       </div>
+      {(() => {
+        const bp = o.baseline?.points; const op = o.observation?.points;
+        const thin = (isNum(bp) && bp <= 3) || (isNum(op) && op <= 3) || o.baseline?.source === 'stated';
+        if (!thin) return null;
+        const parts = [isNum(bp) ? `the baseline rests on ${bp} point${bp === 1 ? '' : 's'}` : null, isNum(op) ? `the result on ${op}` : null, o.baseline?.source === 'stated' ? 'the baseline was stated in the contract, not measured' : null].filter(Boolean);
+        return <p className="hero-caution"><strong>Thin evidence.</strong> {parts.join('; ')}. Treat the verdicts as provisional until more periods are recorded.</p>;
+      })()}
       {shortfall !== null && <p className="hero-gap"><strong>{r2(shortfall)}</strong> short of the original target. The result for the amended target is shown separately; it does not replace the original.</p>}
       {Array.isArray(series) && series.length > 1 && <OutcomeChart r={r} rows={series} />}
     </section>
@@ -164,7 +171,7 @@ const STAGE = {
 };
 
 /** Clickable map of how the goal, the promise, the work, the result, the investigation and the decisions connect. */
-export function EvidenceMap({ r, contractId, verified }) {
+export function EvidenceMap({ r, contractId, verified, witness = null }) {
   const [rec, setRec] = useState(null);
   const [goals, setGoals] = useState(null);
   const [open, setOpen] = useState('verify');
@@ -197,12 +204,15 @@ export function EvidenceMap({ r, contractId, verified }) {
   const tasks = decList.filter((x) => x.task?.state === 'created');
   const amended = Boolean(c && c.versions?.length > 1);
   const v1 = c?.versions?.[0];
+  // Sealed means this app recorded the promise before the result existed. An approval date alone proves nothing of the kind.
+  const w1 = witness?.versions?.find((x) => x.version === 1) ?? witness?.versions?.[0] ?? null;
+  const sealNote = w1 ? (w1.sealed ? `sealed ${day(w1.sealedAt)}${w1.beforeWindowOpened ? ', before the window opened' : ''}` : 'not sealed with this app') : 'not sealed yet';
 
   const nodes = [
     { id: 'goal', done: goals?.ok && goals.goals?.length > 0, title: goals?.ok && goals.goals?.length ? goals.goals[0].name : 'No goal linked', meta: goals?.ok ? 'via Teamwork Graph' : 'not read' },
-    { id: 'commit', done: true, title: `Target ${v1 ? tv(v1.contract.target) : tv(o.target)}`, meta: v1 ? `sealed v1, ${day(v1.approvedAt)}` : 'recorded' },
+    { id: 'commit', done: true, title: `Target ${v1 ? tv(v1.contract.target) : tv(o.target)}`, meta: v1 ? `v1 approved ${day(v1.approvedAt)}, ${sealNote}` : 'recorded' },
     { id: 'jira', done: keys.length > 0, title: `${keys.length} linked issue${keys.length === 1 ? '' : 's'}`, meta: `${d.done ?? 0} done` },
-    { id: 'verify', done: true, title: word(c?.drift?.originalStatus ?? r.verdict.outcome), meta: verified === true ? 'receipt verified' : verified === false ? 'check failed' : 'preview' },
+    { id: 'verify', done: true, title: c?.drift?.differs ? `${word(c.drift.originalStatus)} against the original` : word(c?.drift?.originalStatus ?? r.verdict.outcome), meta: `${c?.drift?.differs ? `${word(c.drift.currentStatus)} against the amended. ` : ''}${verified === true ? 'Receipt verified' : verified === false ? 'Check failed' : 'Preview'}` },
     ...(amended ? [{ id: 'amend', done: true, title: `${tv(v1.contract.target)} \u2192 ${tv(o.target)}`, meta: `v${c.versions.length}, ${day(c.versions[c.versions.length - 1].approvedAt)}` }] : []),
     { id: 'ai', done: Boolean(inv), title: inv ? `${inv.findings?.length ?? 0} findings${hyp.length ? `, ${hyp.length} hypotheses` : ''}` : 'Not run yet', meta: inv ? 'human review required' : 'optional' },
     { id: 'decide', done: decList.some((x) => x.status), title: decList.length ? `${approved.length} approved of ${decList.length}` : 'No decisions yet', meta: decList.length ? 'kept with who and when' : 'a person decides' },
@@ -216,7 +226,7 @@ export function EvidenceMap({ r, contractId, verified }) {
           ? <><p>{keys[0]} contributes to {goals.goals.map((g) => g.name).join(', ')}.</p><p className="note">Read live from Teamwork Graph when this page opened. It is shown beside the receipt and is not part of what the receipt seals.</p></>
           : <p>{keys[0] ? `${keys[0]} is not linked to an Atlassian goal that you can see, or goals could not be read on this site.` : 'No Jira issue is linked yet.'} Nothing is assumed.</p>;
       case 'commit':
-        return <><p>The promise as first recorded: {v1 ? `target ${tv(v1.contract.target)}, observation ${v1.contract.observation?.start} to ${v1.contract.observation?.end}, baseline ${v1.contract.baseline?.start} to ${v1.contract.baseline?.end}` : `target ${tv(o.target)}`}.</p>{v1?.approvedAt && <p className="note">Approved {day(v1.approvedAt)}. Later versions can amend it, but never rewrite it.</p>}</>;
+        return <><p>The promise as first recorded: {v1 ? `target ${tv(v1.contract.target)}, observation ${v1.contract.observation?.start} to ${v1.contract.observation?.end}, baseline ${v1.contract.baseline?.start} to ${v1.contract.baseline?.end}` : `target ${tv(o.target)}`}.</p>{v1?.approvedAt && <p className="note">Approved {day(v1.approvedAt)}; {sealNote}. {w1?.sealed ? '' : 'The approval date is taken from the input and is not proof of when the promise was made. '}Later versions can amend it, but never rewrite it.</p>}</>;
       case 'jira':
         return <><p>{d.done} of {d.total} linked work items are done{d.addedAfterContract ? `; ${d.addedAfterContract} added after the promise was made` : ''}.</p><p className="keys">{keys.map((k) => <code key={k}>{k}</code>)}</p><p className="mono">Evidence digest {d.evidence?.digest?.slice(0, 24)}...</p></>;
       case 'verify':

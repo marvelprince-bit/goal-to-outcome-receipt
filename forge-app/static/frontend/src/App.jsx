@@ -603,7 +603,7 @@ function MetricsPanel({ r }) {
   );
 }
 
-function ReceiptBody({ r, stamp, warnings, series = null, trust = { kind: 'preview', text: 'Preview, not saved' }, contractId = null, verified = null }) {
+function ReceiptBody({ r, stamp, warnings, series = null, trust = { kind: 'preview', text: 'Preview, not saved' }, contractId = null, verified = null, witness = null }) {
   const d = r.delivery ?? {};
   const o = r.outcome ?? {};
   const drift = r.commitments?.drift;
@@ -621,7 +621,7 @@ function ReceiptBody({ r, stamp, warnings, series = null, trust = { kind: 'previ
       {drift?.differs && (
         <p className="note">The outcome verdict is against the current promise. Against the original promise it is {label(drift.originalStatus).toLowerCase()}.</p>
       )}
-      <EvidenceMap r={r} contractId={contractId} verified={verified} />
+      <EvidenceMap r={r} contractId={contractId} verified={verified} witness={witness} />
       <details className="more-views">
         <summary>More views of the same numbers</summary>
         <PromiseChart r={r} />
@@ -933,6 +933,12 @@ function InvestigationPanel({ contractId }) {
                 </ul>
               ) : null}
               <p className="note">{res.ai.note}</p>
+              {res.ai.rejectedDetails?.length > 0 && res.ai.hypotheses.length === 0 && (
+                <>
+                  <p className="note"><strong>What the checks dropped:</strong></p>
+                  <ul>{res.ai.rejectedDetails.map((x, i) => <li key={i} className="note">{x}</li>)}</ul>
+                </>
+              )}
               {res.ai.diagnostic && <p className="mono">Technical detail: {JSON.stringify(res.ai.diagnostic)}</p>}
             </>
           )}
@@ -1113,7 +1119,7 @@ function SavedTab({ form }) {
               <li key={x.contractId}>
                 <button className={`saved-item ${history?.ok && id === x.contractId ? 'current' : ''}`} onClick={() => load(x.contractId)} disabled={busy}>
                   <span className="saved-name"><strong>{x.contractName ?? x.contractId}</strong> <small>{x.contractId}, {x.versions} version{x.versions > 1 ? 's' : ''}, saved {fmtWhen(x.savedAt)}</small></span>
-                  <span className="saved-verdicts">Delivery: {label(x.verdict.delivery)}. Outcome: {label(x.verdict.outcome)}.{x.promise?.drift?.differs ? ' Promise changed.' : ''}</span>
+                  <span className="saved-verdicts">Delivery: {label(x.verdict.delivery)}. {x.promise?.drift?.differs ? `Original: ${label(x.promise.drift.originalStatus)}. Amended: ${label(x.promise.drift.currentStatus)}. Promise changed.` : `Outcome: ${label(x.verdict.outcome)}.`}</span>
                   <Pill ok={trusted} legacy={x.verification.legacy} yes="verified" no={rewritten ? 'promise rewritten' : 'failed its check'} />
                 </button>
               </li>
@@ -1146,6 +1152,17 @@ function SavedTab({ form }) {
                 </ul>
               )}
               <small className="note">{history.witness.note}</small>
+            </div>
+          )}
+          {history.acquisitions?.length > 0 && (
+            <div className="box info">
+              <strong>Evidence acquisition log</strong>
+              <div>The same numbers were reached from a different origin. No new version was made, and the sealed source of each version is unchanged. This log is not sealed.</div>
+              <ul>
+                {history.acquisitions.map((a, i) => (
+                  <li key={i}>{fmtWhen(a.at)}: {a.source?.description ?? 'a different source'} (version {a.version} is sealed with {a.sealedSource})</li>
+                ))}
+              </ul>
             </div>
           )}
           {history.integrity.some((i) => i.legacy) && (
@@ -1193,7 +1210,7 @@ function SavedTab({ form }) {
         const integ = history?.integrity?.find((x) => x.version === d.receipt.version);
         const pr = history?.proofs?.find((x) => x.version === d.receipt.version);
         const ok = Boolean(integ?.ok && pr?.ok);
-        return <ReceiptBody r={d.receipt} stamp={`SAVED, VERSION ${d.receipt.version}`} series={d.proof?.inputs?.dataset?.rows ?? null} trust={ok ? { kind: 'ok', text: 'Evidence verified' } : { kind: 'bad', text: 'Check failed, do not rely on this' }} contractId={id} verified={ok} />;
+        return <ReceiptBody r={d.receipt} stamp={`SAVED, VERSION ${d.receipt.version}`} series={d.proof?.inputs?.dataset?.rows ?? null} trust={ok ? { kind: 'ok', text: 'Evidence verified' } : { kind: 'bad', text: 'Check failed, do not rely on this' }} contractId={id} verified={ok} witness={history?.witness ?? null} />;
       })()}
       {d?.proof && <ProofPanel proof={d.proof} />}
     </section>
