@@ -17,7 +17,7 @@ import {
   validateMetricSource,
 } from '../../../src/engine/index.js';
 import { parseIssueKey, toDeliveryEvidence } from '../jira/adapter.js';
-import { readIssue } from '../jira/client.js';
+import { readCompletionDate, readIssue } from '../jira/client.js';
 
 export const MAX_ISSUES = 50;
 const CHUNK = 5;
@@ -149,11 +149,26 @@ function validateKeys(keys) {
   return { ok: true, keys: clean };
 }
 
-async function readAll(fetchIssueRaw, keys) {
+async function readAll(fetchIssueRaw, keys, history = null) {
   const results = [];
   for (let i = 0; i < keys.length; i += CHUNK) {
     const chunk = keys.slice(i, i + CHUNK);
     results.push(...(await Promise.all(chunk.map((k) => readIssue(fetchIssueRaw, k)))));
+  }
+  if (history) {
+    // From rule 4: a done issue with no resolution date gets the date Jira's status history shows it last moved into
+    // its current status. If the history cannot be read in full, the issue stays undated (and is disclosed as such).
+    await Promise.all(results.map(async (r) => {
+      if (!r.ok || r.evidence.statusCategory !== 'done' || r.evidence.resolvedAt !== undefined) return;
+      const h = await readCompletionDate(history.fetchChangelogRaw, r.evidence.key, r.statusId);
+      if (h.ok && h.date) {
+        r.evidence.resolvedAt = h.date;
+        r.evidence.resolvedAtSource = 'status-history';
+        r.warnings.push({ code: 'COMPLETION_DATE_FROM_HISTORY', key: r.evidence.key, message: `${r.evidence.key} has no resolution date in Jira, so its completion date is the day it last moved into its current status, from its status history.` });
+      } else {
+        r.warnings.push({ code: h.ok ? 'NO_COMPLETION_DATE_IN_HISTORY' : 'HISTORY_UNAVAILABLE', key: r.evidence.key, message: `${r.evidence.key} has no resolution date and ${h.ok ? 'its status history shows no move into its current status' : 'its status history could not be read'}, so when it was completed is not established.` });
+      }
+    }));
   }
   return results;
 }
@@ -162,7 +177,7 @@ async function readAll(fetchIssueRaw, keys) {
  * Builds resolver handlers around injected I/O so they can be tested without Forge.
  * @param {{fetchIssueRaw:(key:string)=>Promise<{status:number,text:()=>Promise<string>}>, now?:()=>Date}} deps
  */
-export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw = null, requestGraph, goalCache = null, goalRetryDelayMs, now = () => new Date() }) {
+export function createHandlers({ fetchIssueRaw, fetchChangelogRaw = null, searchIssuesRaw, searchPageRaw = null, requestGraph, goalCache = null, goalRetryDelayMs, now = () => new Date() }) {
   return {
     /** Real Jira read of one issue for display. */
     async getIssue({ key } = {}) {
@@ -174,7 +189,8 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
     async getDeliveryEvidence({ keys, contractDate, asOf, ruleLevel } = {}) {
       const k = validateKeys(keys);
       if (!k.ok) return k;
-      const results = await readAll(fetchIssueRaw, k.keys);
+      const level = [0, 1, 1.5, 2, 3, 4].includes(ruleLevel) ? ruleLevel : CURRENT_RULE_LEVEL;
+      const results = await readAll(fetchIssueRaw, k.keys, level >= 4 && fetchChangelogRaw ? { fetchChangelogRaw } : null);
       const issues = results.map((r) => (r.ok ? { ok: true, issue: r.display } : { ok: false, error: r.error }));
       const evidence = toDeliveryEvidence(results);
       if (!evidence.ok) return { ...evidence, issues };
@@ -186,7 +202,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
         contractDate,
         asOf: asOf ?? now().toISOString().slice(0, 10),
         // The monitor asks for a receipt's own rule, so its live fingerprint is comparable with the stored one.
-        ruleLevel: [0, 1, 1.5, 2, 3].includes(ruleLevel) ? ruleLevel : CURRENT_RULE_LEVEL,
+        ruleLevel: level,
         readOn: now().toISOString().slice(0, 10),
       });
       return { ok: true, issues, delivery, warnings: evidence.warnings };
@@ -231,7 +247,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
       const csv = parseSeriesCsv(seriesText);
       if (csv.errors.length) return fail('CSV_INVALID', `The CSV has ${csv.errors.length} problem(s).`, { problems: csv.errors });
 
-      const results = await readAll(fetchIssueRaw, k.keys);
+      const results = await readAll(fetchIssueRaw, k.keys, CURRENT_RULE_LEVEL >= 4 && fetchChangelogRaw ? { fetchChangelogRaw } : null);
       const evidence = toDeliveryEvidence(results);
       if (!evidence.ok) return evidence;
 
@@ -282,7 +298,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
       const csv = parseSeriesCsv(seriesText);
       if (csv.errors.length) return fail('CSV_INVALID', `The CSV has ${csv.errors.length} problem(s).`, { problems: csv.errors });
 
-      const results = await readAll(fetchIssueRaw, k.keys);
+      const results = await readAll(fetchIssueRaw, k.keys, CURRENT_RULE_LEVEL >= 4 && fetchChangelogRaw ? { fetchChangelogRaw } : null);
       const evidence = toDeliveryEvidence(results);
       if (!evidence.ok) return evidence;
 
