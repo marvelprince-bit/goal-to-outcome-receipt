@@ -408,10 +408,13 @@ export function createReceiptStore(kv, { legacyNoPromiseCheck = false } = {}) {
                 do { const page = await kv.listByPrefix(acqPrefix(s.subject), cursor); n += page.results.length; cursor = page.nextCursor; } while (cursor && n < ACQ_MAX);
                 n += 1;
               }
+              let written = false;
               for (let i = 0; i < 8 && n <= ACQ_MAX; i += 1, n += 1) {
-                if (await kv.setIfAbsent(acqKey(s.subject, n), entry)) break;
+                if (await kv.setIfAbsent(acqKey(s.subject, n), entry)) { written = true; break; }
               }
-            } catch { note.push('The acquisition log could not be written.'); }
+              // Say what actually happened: a full log keeps nothing, and the warning must not claim otherwise.
+              if (!written) note[note.length - 1] = note[note.length - 1].replace(' This change of origin is kept in the evidence acquisition log.', n > ACQ_MAX ? ` The evidence acquisition log is full (${ACQ_MAX} entries), so this change of origin was not recorded.` : ' The evidence acquisition log could not record this change of origin.');
+            } catch { note[note.length - 1] = note[note.length - 1].replace(' This change of origin is kept in the evidence acquisition log.', ' The evidence acquisition log could not be written.'); }
           }
           const warn = [...relink, ...note];
           return warn.length ? { ...same, warnings: warn } : same;
