@@ -202,6 +202,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid rgba(43, 108, 255
 .ichart .ref-label { font-size: 11.5px; font-weight: 650; } .ichart .ref-label.orig { fill: var(--violet); } .ichart .ref-label.cur { fill: #b5651a; }
 .series-line { stroke: var(--blue); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.6s .15s cubic-bezier(.4, 0, .2, 1) forwards; }
 .series-dot { fill: #fff; stroke: var(--blue); stroke-width: 2.4; opacity: 0; animation: pop .35s ease-out forwards; }
+.series-dot.late { fill: none; stroke: #94a3b8; stroke-dasharray: 2 2; opacity: 1; animation: none; }
+.hero-coverage { margin: 8px 0 0; font-size: 13px; color: #cbd5e1; }
+.hero-coverage strong { color: #fff; }
 .fade-in { opacity: 0; animation: pop 1s .6s ease-out forwards; }
 .ichart-note { margin: 2px 4px 8px; font-size: 12.5px; color: var(--muted); }
 

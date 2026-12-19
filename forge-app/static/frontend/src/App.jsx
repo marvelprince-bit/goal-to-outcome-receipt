@@ -630,6 +630,7 @@ function DatesBox({ r, witness }) {
           ))}
         </tbody>
       </table>
+      {d.doneWithoutResolutionDate ? <p className="note">{d.doneWithoutResolutionDate} done item{d.doneWithoutResolutionDate === 1 ? ' has' : 's have'} no resolution date in Jira, so whether {d.doneWithoutResolutionDate === 1 ? 'it was' : 'they were'} finished by {o.asOf} cannot be checked. {d.doneWithoutResolutionDate === 1 ? 'It is' : 'They are'} counted as done. Jira status history is not read.</p> : null}
       {(d.doneAfterAsOf || d.createdAfterAsOf) ? (
         <p className="note">
           {d.doneAfterAsOf ? `${d.doneAfterAsOf} linked item${d.doneAfterAsOf === 1 ? ' was' : 's were'} finished after ${o.asOf}, so ${d.doneAfterAsOf === 1 ? 'it is' : 'they are'} counted as open on that date. ` : ''}
@@ -1061,13 +1062,27 @@ function DecisionList({ contractId, digest, actions, decisions, setDecisions }) 
 
 function NeedsAttention({ onOpen }) {
   const [res, setRes] = useState(null);
+  const [more, setMore] = useState(false);
   useEffect(() => {
     let live = true;
     call('listNeedsAttention', {}).then((x) => live && setRes(x)).catch(() => {});
     return () => { live = false; };
   }, []);
+  const next = async () => {
+    setMore(true);
+    try {
+      const x = await call('listNeedsAttention', { offset: res.nextOffset });
+      if (x?.ok) setRes({ ...x, items: [...res.items, ...x.items] });
+    } finally { setMore(false); }
+  };
   if (!res?.ok) return null;
   const hb = res.monitor;
+  // What the monitor could not check is said, never implied away.
+  const limits = hb ? [
+    hb.liveTooLarge > 0 ? `${hb.liveTooLarge} receipt${hb.liveTooLarge === 1 ? ' links' : 's link'} more than 25 issues, too many for its live Jira check` : null,
+    hb.notReached > 0 ? `${hb.notReached} receipt${hb.notReached === 1 ? ' was' : 's were'} not reached in its last run and will be checked in a later one` : null,
+    hb.liveUnreadable > 0 ? `${hb.liveUnreadable} receipt${hb.liveUnreadable === 1 ? "'s" : "s'"} linked work could not be read` : null,
+  ].filter(Boolean) : [];
   return (
     <div className="box legacy needs-attention">
       <strong>Needs attention</strong>
@@ -1092,6 +1107,13 @@ function NeedsAttention({ onOpen }) {
         </ul>
       )}
       {hb && res.items.length > 0 && <p className="note">The monitor last checked {hb.at.slice(0, 16).replace('T', ' ')} UTC. It re-reads the linked Jira work and reports changes. It changes nothing.</p>}
+      {limits.length > 0 && <p className="note">Not checked by the monitor: {limits.join('; ')}.</p>}
+      {Number.isInteger(res.total) && (
+        <p className="note">
+          Checked {res.checked} of {res.total} saved receipt{res.total === 1 ? '' : 's'}.{res.partial ? ' The list of receipts itself was cut short, so more may exist.' : ''}{' '}
+          {res.nextOffset !== null && res.nextOffset !== undefined && <button className="link" onClick={next} disabled={more}>{more ? 'Checking...' : 'Check the next 30'}</button>}
+        </p>
+      )}
     </div>
   );
 }
@@ -1166,7 +1188,14 @@ function SavedTab({ form }) {
           })}
         </ul>
       )}
-      {list?.ok && list.truncated && <p className="note">Showing the 30 most recent. Look up an older one by its id below.</p>}
+      {list?.ok && list.truncated && (
+        <p className="note">
+          Showing {list.receipts.length} you can see{Number.isInteger(list.total) ? `, from the first ${Math.min(list.total, (list.nextOffset ?? list.total))} of ${list.total} saved` : ''}.{' '}
+          {list.nextOffset !== null && list.nextOffset !== undefined
+            ? <button className="link" disabled={busy} onClick={async () => { const x = await call('listSavedReceipts', { offset: list.nextOffset }); if (x?.ok) setList({ ...x, receipts: [...list.receipts, ...x.receipts] }); }}>Show the next 30</button>
+            : 'Look up an older one by its id below.'}
+        </p>
+      )}
       <div className="row">
         <input value={id} onChange={(e) => setId(e.target.value)} placeholder="Or enter a contract id, e.g. RET-1" aria-label="Contract id to look up" />
         <button onClick={() => load(id)} disabled={busy || !id.trim()}>Load history</button>
@@ -1204,6 +1233,7 @@ function SavedTab({ form }) {
               </ul>
             </div>
           )}
+          {history.acquisitionsWithheld > 0 && <p className="note">{history.acquisitionsWithheld} further entr{history.acquisitionsWithheld === 1 ? 'y' : 'ies'} in the evidence acquisition log {history.acquisitionsWithheld === 1 ? 'is' : 'are'} not shown, because {history.acquisitionsWithheld === 1 ? 'its origin' : 'their origins'} could not be checked against your Jira permissions.</p>}
           {history.acquisitions?.length > 0 && (
             <div className="box info">
               <strong>Evidence acquisition log</strong>

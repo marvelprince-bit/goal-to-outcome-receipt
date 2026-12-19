@@ -58,19 +58,24 @@ function OutcomeChart({ r, rows }) {
   const first = c?.versions?.[0];
   const last = c?.versions?.[c.versions.length - 1];
   const amended = Boolean(c && c.versions.length > 1);
-  const pts = useMemo(() => rows.map((x) => ({ t: Date.parse(x.date), v: Number(x.value), d: x.date })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v)).sort((a, b) => a.t - b.t), [rows]);
+  const all = useMemo(() => rows.map((x) => ({ t: Date.parse(x.date), v: Number(x.value), d: x.date })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v)).sort((a, b) => a.t - b.t), [rows]);
+  // Under the as-of rule (receipts that carry the aggregation line) readings dated after the assessment date are not
+  // counted. They are drawn apart, hollow and outside the line, so the chart never shows them as observed results.
+  const asOfMs = typeof o.aggregation === 'string' && o.asOf ? Date.parse(`${o.asOf}T00:00:00Z`) : NaN;
+  const late = Number.isFinite(asOfMs) ? all.filter((p) => p.t > asOfMs) : [];
+  const pts = late.length ? all.filter((p) => !(p.t > asOfMs)) : all;
   const [go, setGo] = useState(reducedMotion());
   useEffect(() => { if (go) return undefined; const id = setTimeout(() => setGo(true), 1500); return () => clearTimeout(id); }, [go]);
   if (pts.length < 2) return null;
   const origT = isNum(tv(first?.contract?.target)) ? tv(first.contract.target) : tv(o.target);
   const curT = isNum(tv(last?.contract?.target)) ? tv(last.contract.target) : tv(o.target);
   const base = o.baseline?.value;
-  const vals = [...pts.map((p) => p.v), origT, curT, base].filter(isNum);
+  const vals = [...all.map((p) => p.v), origT, curT, base].filter(isNum);
   const lo = Math.min(...vals);
   const hi = Math.max(...vals);
   const pad = (hi - lo || 1) * 0.15;
   const W = 720; const H = 300; const L = 52; const R = 28; const T = 22; const B = 44;
-  const t0 = pts[0].t; const t1 = pts[pts.length - 1].t;
+  const t0 = all[0].t; const t1 = all[all.length - 1].t;
   const X = (t) => L + (t1 === t0 ? 0 : ((t - t0) / (t1 - t0)) * (W - L - R));
   const Y = (v) => T + (1 - (v - (lo - pad)) / (hi - lo + 2 * pad)) * (H - T - B);
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join(' ');
@@ -114,8 +119,12 @@ function OutcomeChart({ r, rows }) {
         {pts.map((p, i) => (
           <circle key={p.d} cx={X(p.t)} cy={Y(p.v)} r="4.5" className="series-dot" style={{ animationDelay: `${300 + (i * 900) / pts.length}ms` }}><title>{`${p.d}: ${label(p.v)}`}</title></circle>
         ))}
-        {pts.map((p, i) => (i % Math.ceil(pts.length / 8) === 0 ? <text key={`x${p.d}`} x={X(p.t)} y={H - 16} textAnchor="middle" className="axis">{p.d.slice(0, 7)}</text> : null))}
+        {late.map((p) => (
+          <circle key={`late${p.d}`} cx={X(p.t)} cy={Y(p.v)} r="4.5" className="series-dot late"><title>{`${p.d}: ${label(p.v)}, dated after the assessment date ${o.asOf}, not counted`}</title></circle>
+        ))}
+        {all.map((p, i) => (i % Math.ceil(all.length / 8) === 0 ? <text key={`x${p.d}`} x={X(p.t)} y={H - 16} textAnchor="middle" className="axis">{p.d.slice(0, 7)}</text> : null))}
       </svg>
+      {late.length > 0 && <figcaption className="ichart-note">{late.length} reading{late.length === 1 ? ' is' : 's are'} dated after the assessment date {o.asOf}. {late.length === 1 ? 'It is' : 'They are'} drawn hollow and {late.length === 1 ? 'is' : 'are'} not counted in any figure.</figcaption>}
       {amended && <figcaption className="ichart-note">The amended target is drawn on the same data for comparison. It was approved on {approved || 'a later date'}, after the original promise was recorded; the original line stays.</figcaption>}
     </figure>
   );
@@ -154,10 +163,26 @@ export function OutcomeHero({ r, series, trust }) {
       </div>
       {(() => {
         const bp = o.baseline?.points; const op = o.observation?.points;
-        const thin = (isNum(bp) && bp <= 3) || (isNum(op) && op <= 3) || o.baseline?.source === 'stated';
+        const stated = o.baseline?.source === 'contract' || o.baseline?.source === 'stated';
+        const thin = (isNum(bp) && bp <= 3) || (isNum(op) && op <= 3) || stated;
         if (!thin) return null;
-        const parts = [isNum(bp) ? `the baseline rests on ${bp} point${bp === 1 ? '' : 's'}` : null, isNum(op) ? `the result on ${op}` : null, o.baseline?.source === 'stated' ? 'the baseline was stated in the contract, not measured' : null].filter(Boolean);
+        const parts = [isNum(bp) ? `the baseline rests on ${bp} point${bp === 1 ? '' : 's'}` : null, isNum(op) ? `the result on ${op}` : null, stated ? 'the baseline was stated in the contract, not measured' : null].filter(Boolean);
         return <p className="hero-caution"><strong>Thin evidence.</strong> {parts.join('; ')}. Treat the verdicts as provisional until more periods are recorded.</p>;
+      })()}
+      {(() => {
+        // How much of each window has data, by distinct reporting period. The verdict depends on it, so it is shown up front.
+        const bc = o.baseline?.periodsCovered; const be = o.baseline?.expected;
+        const oc = o.observation?.periodsCovered; const oe = o.observation?.expected;
+        if (!isNum(oc) && !isNum(bc)) return null;
+        const unit = { daily: 'days', weekly: 'weeks', monthly: 'months' }[o.cadence] ?? 'periods';
+        return (
+          <p className="hero-coverage">
+            <strong>Evidence coverage.</strong>{' '}
+            {o.baseline?.source === 'series' && isNum(bc) ? `Baseline: ${bc}${isNum(be) ? ` of ${be}` : ''} ${unit} with data. ` : o.baseline?.source ? 'Baseline: stated in the contract. ' : ''}
+            {isNum(oc) ? `Observation: ${oc}${isNum(oe) ? ` of ${oe}` : ''} ${unit} with data.` : ''}
+            {o.aggregation ? ` ${o.aggregation}` : ''}
+          </p>
+        );
       })()}
       {shortfall !== null && <p className="hero-gap"><strong>{r2(shortfall)}</strong> short of the original target. The result for the amended target is shown separately; it does not replace the original.</p>}
       {Array.isArray(series) && series.length > 1 && <OutcomeChart r={r} rows={series} />}
