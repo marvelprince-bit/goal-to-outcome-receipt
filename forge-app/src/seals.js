@@ -112,10 +112,14 @@ export function createSealStore(kv) {
   };
 }
 
-/** Claims the first free numbered slot under prefix (1..max), create-only. False when every slot is taken. */
+/**
+ * Claims the first free numbered slot under prefix (1..max), create-only. A slot already holding this exact promise is
+ * reused, so a retry after a failed write spends nothing more. False when every slot is taken by other promises.
+ */
 async function claimSlot(kv, prefix, max, hash, alreadyUsed = 0) {
   for (let n = alreadyUsed + 1; n <= max; n += 1) {
     if (await kv.setIfAbsent(`${prefix}:${n}`, { hash })) return true;
+    if ((await kv.get(`${prefix}:${n}`))?.hash === hash) return true;
   }
   return false;
 }

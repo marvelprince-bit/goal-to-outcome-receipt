@@ -7,7 +7,7 @@
  * model. A change is only reported: a person decides whether to save a new version. Access is enforced when records are
  * read, not here. Duplicate runs are harmless: an investigation is created once per digest; a drift reading is replaced.
  */
-import { investigateReceipt } from '../../src/engine/index.js';
+import { investigateReceipt, readingsOf } from '../../src/engine/index.js';
 
 export async function monitorTick({ store, decisions, readLive = null, now = () => new Date(), budgetMs = 40000, maxContracts = 50, maxLive = 20 }) {
   const started = Date.now();
@@ -22,19 +22,23 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
   let liveUnreadable = 0;
   let liveSkipped = 0;
   let liveTooLarge = 0;
-  // The starting point moves every run, by as many contracts as one run can fully handle, so every contract is reached
-  // over time, both for the checks and for the live Jira reading (which has its own, smaller limit). The offset comes
-  // from the clock, so it needs no stored state. Each run covers a contiguous block of `step` contracts from its
-  // offset, and the offsets step through every multiple of gcd(step, n), so the blocks cover the whole list.
-  const all = list.subjects;
-  const runIndex = Math.floor(now().getTime() / 3600000);
+  // Each run starts just after the last contract the previous run actually finished, wherever that run stopped, so a
+  // run cut short by its time budget is continued, not skipped over. The cursor is a contract id, so contracts added
+  // or removed between runs do not shift it. Each run takes at most as many as it can fully handle, live reading
+  // included.
+  const all = [...list.subjects].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const step = Math.max(1, Math.min(maxContracts, readLive ? maxLive : maxContracts, all.length));
-  const offset = all.length > 0 ? (runIndex * step) % all.length : 0;
+  const prev = typeof decisions.getHeartbeat === 'function' ? await decisions.getHeartbeat() : null;
+  const after = typeof prev?.cursor === 'string' ? prev.cursor : null;
+  let offset = after === null ? 0 : all.findIndex((s) => s.id > after);
+  if (offset < 0) offset = 0;
   const rotated = [...all.slice(offset), ...all.slice(0, offset)];
-  const window = rotated.slice(0, maxContracts);
+  const window = rotated.slice(0, step);
+  let cursor = after;
   for (const s of window) {
     if (Date.now() - started > budgetMs) break;
     checked += 1;
+    cursor = s.id;
     const h = await store.history({ type: 'contract', id: s.id });
     if (!h.ok || h.receipts.length === 0) { skipped += 1; continue; }
     const latest = h.receipts[h.receipts.length - 1];
@@ -47,14 +51,19 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
     // access control and audit; they are not part of the latest receipt's evidence.
     const latestKeys = h.latestLinked?.complete === true ? h.latestLinked.keys : null;
     if (readLive && Array.isArray(latestKeys) && latestKeys.length > 25) {
-      // Never silent: a receipt with more linked issues than one live reading can cover is counted and reported.
+      // Never silent: a receipt with more linked issues than one live reading can cover is recorded against that
+      // receipt, so only people who may see the receipt are told.
       liveTooLarge += 1;
+      await decisions.saveDrift(s.id, { version: latest.version, checkedAt: nowIso, unchecked: 'too_many_issues' });
     } else if (readLive && !Array.isArray(latestKeys)) {
       liveSkipped += 1;
     }
     if (readLive && liveChecked + liveUnreadable < maxLive && Array.isArray(latestKeys) && latestKeys.length > 0 && latestKeys.length <= 25) {
       try {
-        const live = await readLive(latestKeys);
+        // The fingerprint's recipe depends on the rule the receipt was made under; read live under the same one. Under a
+        // label released with two readings the fingerprint is the same for both, so the first is used.
+        const readings = readingsOf(h.latestRule) ?? [0];
+        const live = await readLive(latestKeys, readings[readings.length - 1] >= 3 ? 3 : readings[0]);
         const stored = latest.delivery ?? {};
         if (live?.ok === true && live.delivery) {
           liveChecked += 1;
@@ -73,9 +82,11 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
           });
         } else {
           liveUnreadable += 1;
+          await decisions.saveDrift(s.id, { version: latest.version, checkedAt: nowIso, unchecked: 'unreadable' });
         }
       } catch {
         liveUnreadable += 1;
+        try { await decisions.saveDrift(s.id, { version: latest.version, checkedAt: nowIso, unchecked: 'unreadable' }); } catch { /* a note only */ }
       }
     }
     const inv = investigateReceipt({ receipt: latest, receiptVerified: true });
@@ -86,6 +97,6 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
   const total = all.length;
   const notReached = Math.max(0, total - checked);
   const out = { checked, recorded, skipped, liveChecked, liveChanged, liveUnreadable, liveSkipped, liveTooLarge, total, notReached };
-  await decisions.heartbeat({ at: nowIso, ...out });
+  await decisions.heartbeat({ at: nowIso, ...out, cursor });
   return { ok: true, ...out };
 }
