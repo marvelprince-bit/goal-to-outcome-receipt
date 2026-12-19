@@ -34,7 +34,11 @@ export function createMetricSourceCheck(pullMetric) {
         return 'error';
       }
       if (!r?.ok) return NOT_VISIBLE.has(r?.error?.code) ? 'hidden' : 'error';
-      return r.hash === s.datasetHash ? 'same' : 'hidden';
+      if (r.hash !== s.datasetHash) return 'hidden';
+      // Sources saved with an issue fingerprint must match it too: the same counts from different issues are not the
+      // same evidence. Sources saved before the fingerprint existed can only be checked by their counts.
+      if (typeof s.issueSetHash === 'string' && r.issueSetHash !== s.issueSetHash) return 'hidden';
+      return 'same';
     };
     const list = [...distinct.values()];
     for (let i = 0; i < list.length; i += 5) {

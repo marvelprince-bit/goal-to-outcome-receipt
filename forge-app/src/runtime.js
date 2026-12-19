@@ -15,7 +15,7 @@ import { monitorTick } from './monitor.js';
 export const fetchIssueRaw = (key) =>
   api
     .asUser()
-    .requestJira(route`/rest/api/3/issue/${key}?fields=summary,status,issuetype,resolution,created,duedate,parent`, {
+    .requestJira(route`/rest/api/3/issue/${key}?fields=summary,status,issuetype,resolution,resolutiondate,created,duedate,parent`, {
       headers: { Accept: 'application/json' },
     });
 

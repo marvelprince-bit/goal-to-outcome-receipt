@@ -4,4 +4,4 @@
  * The save refuses the source that would exceed it, so a history can never grow past what can be checked.
  */
 export const MAX_SOURCES = 20;
-export const sourceIdentity = (s) => [s.jql, s.dateField, s.bucket, s.from, s.to, s.asOf ?? '', s.datasetHash ?? ''].join('\u0001');
+export const sourceIdentity = (s) => [s.jql, s.dateField, s.bucket, s.from, s.to, s.asOf ?? '', s.datasetHash ?? '', s.issueSetHash ?? ''].join('\u0001');

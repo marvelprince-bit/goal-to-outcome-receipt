@@ -19,6 +19,8 @@ import { validateOutcomeContract } from '../../src/engine/outcome.js';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX_SEALS_PER_CONTRACT = 40;
+// One person cannot use up a contract id's seal budget: a squatter could otherwise block everyone else.
+const MAX_SEALS_PER_AUTHOR = 10;
 const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
 
 export const SEAL_SCHEMA = 'outcome-seal/1';
@@ -32,7 +34,9 @@ export function createSealStore(kv) {
       if (!ID.test(contractId ?? '')) return fail('SEAL_INVALID', 'Enter a contract id (letters, digits, dot, dash or underscore) before sealing.');
       if (!Array.isArray(versions) || versions.length === 0 || versions.length > 10) return fail('SEAL_INVALID', 'Give between 1 and 10 contract versions.');
       const out = [];
-      const existingCount = (await listSeals(kv, contractId)).length;
+      const existingSeals = await listSeals(kv, contractId);
+      const existingCount = existingSeals.length;
+      const mine = by ? existingSeals.filter((r) => (r?.value ?? r)?.sealedBy === by).length : 0;
       let added = 0;
       for (let i = 0; i < versions.length; i += 1) {
         const contract = versions[i]?.contract;
@@ -42,6 +46,9 @@ export function createSealStore(kv) {
         const record = { schema: SEAL_SCHEMA, contractId, hash, sealedAt: nowIso, sealedBy: by ?? null };
         if (existingCount + added >= MAX_SEALS_PER_CONTRACT && (await kv.get(sealKey(contractId, hash))) === undefined) {
           return fail('SEAL_LIMIT', 'This contract id already has the maximum number of seals.');
+        }
+        if (by && mine + added >= MAX_SEALS_PER_AUTHOR && (await kv.get(sealKey(contractId, hash))) === undefined) {
+          return fail('SEAL_LIMIT', `You have already sealed ${MAX_SEALS_PER_AUTHOR} versions of this contract id. Use a different id.`);
         }
         const created = await kv.setIfAbsent(sealKey(contractId, hash), record);
         if (created) added += 1;
@@ -72,6 +79,7 @@ export function createSealStore(kv) {
           hash,
           sealed: true,
           sealedAt: rec.sealedAt,
+          sealedBy: rec.sealedBy ?? null,
           beforeWindowOpened: Number.isFinite(windowStart) && Number.isFinite(sealedMs) ? sealedMs < windowStart : null,
           beforeFirstReceipt: Number.isFinite(savedMs) && Number.isFinite(sealedMs) ? sealedMs < savedMs : null,
         });

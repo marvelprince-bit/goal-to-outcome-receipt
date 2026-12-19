@@ -20,6 +20,8 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
   let liveChecked = 0;
   let liveChanged = 0;
   let liveUnreadable = 0;
+  let liveSkipped = 0;
+  let liveTooLarge = 0;
   // The starting point moves every run, by as many contracts as one run can fully handle, so every contract is reached
   // over time, both for the checks and for the live Jira reading (which has its own, smaller limit). The offset comes
   // from the clock, so it needs no stored state. Each run covers a contiguous block of `step` contracts from its
@@ -44,6 +46,12 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
     // Only the latest receipt's own issues are compared with it. Earlier versions' issues stay in history.linked for
     // access control and audit; they are not part of the latest receipt's evidence.
     const latestKeys = h.latestLinked?.complete === true ? h.latestLinked.keys : null;
+    if (readLive && Array.isArray(latestKeys) && latestKeys.length > 25) {
+      // Never silent: a receipt with more linked issues than one live reading can cover is counted and reported.
+      liveTooLarge += 1;
+    } else if (readLive && !Array.isArray(latestKeys)) {
+      liveSkipped += 1;
+    }
     if (readLive && liveChecked + liveUnreadable < maxLive && Array.isArray(latestKeys) && latestKeys.length > 0 && latestKeys.length <= 25) {
       try {
         const live = await readLive(latestKeys);
@@ -75,6 +83,9 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
     const r = await decisions.saveInvestigation({ contractId: s.id, investigation: inv, source: 'monitor', by: null, nowIso });
     if (r.ok && r.created) recorded += 1;
   }
-  await decisions.heartbeat({ at: nowIso, checked, recorded, skipped, liveChecked, liveChanged, liveUnreadable });
-  return { ok: true, checked, recorded, skipped, liveChecked, liveChanged, liveUnreadable };
+  const total = all.length;
+  const notReached = Math.max(0, total - checked);
+  const out = { checked, recorded, skipped, liveChecked, liveChanged, liveUnreadable, liveSkipped, liveTooLarge, total, notReached };
+  await decisions.heartbeat({ at: nowIso, ...out });
+  return { ok: true, ...out };
 }
