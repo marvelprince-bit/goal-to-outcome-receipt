@@ -630,7 +630,8 @@ function DatesBox({ r, witness }) {
           ))}
         </tbody>
       </table>
-      {d.doneWithoutResolutionDate ? <p className="note">{d.doneWithoutResolutionDate} done item{d.doneWithoutResolutionDate === 1 ? ' has' : 's have'} no resolution date in Jira, so whether {d.doneWithoutResolutionDate === 1 ? 'it was' : 'they were'} finished by {o.asOf} cannot be checked. {d.doneWithoutResolutionDate === 1 ? 'It is' : 'They are'} counted as done. Jira status history is not read.</p> : null}
+      {d.doneDatedFromStatusHistory ? <p className="note">{d.doneDatedFromStatusHistory} done item{d.doneDatedFromStatusHistory === 1 ? ' has' : 's have'} no resolution date in Jira. {d.doneDatedFromStatusHistory === 1 ? 'Its' : 'Their'} completion date is the day {d.doneDatedFromStatusHistory === 1 ? 'it' : 'they'} last moved into the current status, from Jira status history.</p> : null}
+      {d.doneWithoutResolutionDate ? <p className="note">{d.doneWithoutResolutionDate} done item{d.doneWithoutResolutionDate === 1 ? ' has' : 's have'} no resolution date in Jira, so whether {d.doneWithoutResolutionDate === 1 ? 'it was' : 'they were'} finished by {o.asOf} cannot be checked. {d.doneWithoutResolutionDate === 1 ? 'It is' : 'They are'} counted as done.</p> : null}
       {(d.doneAfterAsOf || d.createdAfterAsOf) ? (
         <p className="note">
           {d.doneAfterAsOf ? `${d.doneAfterAsOf} linked item${d.doneAfterAsOf === 1 ? ' was' : 's were'} finished after ${o.asOf}, so ${d.doneAfterAsOf === 1 ? 'it is' : 'they are'} counted as open on that date. ` : ''}
@@ -718,7 +719,12 @@ function CommitmentsView({ c }) {
 }
 
 function ProofPanel({ proof }) {
+  const [copied, setCopied] = useState(false);
   const text = useMemo(() => JSON.stringify(proof, null, 2), [proof]);
+  const command = `node tools/verify-receipt.mjs proof.json --expect-proof-digest ${proof.digests.proof}`;
+  const copyCommand = async () => {
+    try { await navigator.clipboard.writeText(command); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
+  };
   const href = useMemo(() => `data:application/json;charset=utf-8,${encodeURIComponent(text)}`, [text]);
   return (
     <div className="proof">
@@ -727,6 +733,7 @@ function ProofPanel({ proof }) {
       <p className="mono">Proof digest {proof.digests.proof}</p>
       <div className="row">
         <a className="btn" href={href} download={`receipt-proof-${proof.digests.proof.slice(0, 12)}.json`}>Download proof package</a>
+        <button type="button" className="btn" onClick={copyCommand}>{copied ? 'Copied' : 'Copy verify command'}</button>
       </div>
       <details>
         <summary>Show the package text (copy it if the download is blocked)</summary>
