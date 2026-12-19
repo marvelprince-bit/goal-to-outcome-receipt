@@ -1,4 +1,4 @@
-import { normalizeJiraIssue, parseIssueKey } from './adapter.js';
+import { HISTORY_MAX_PAGES, HISTORY_PAGE, completionFromHistory, normalizeJiraIssue, parseIssueKey } from './adapter.js';
 
 /**
  * Reads one Jira issue through an injected `fetchIssueRaw(key)` that returns a Response-like object
@@ -86,3 +86,32 @@ function mapHttpError(status, bodyText, key) {
   }
   return { code: 'UNEXPECTED_STATUS', key, message: `Jira returned an unexpected status (${String(status)}) for ${key}.` };
 }
+
+/**
+ * Reads the status history of one done issue and returns the date it last moved into its current status.
+ * { ok:true, date } when the history shows it, { ok:true, date:null } when it shows no such move, { ok:false } when the
+ * history could not be read in full. The caller then leaves the issue undated and says so; nothing is guessed.
+ */
+export async function readCompletionDate(fetchChangelogRaw, key, statusId) {
+  if (typeof fetchChangelogRaw !== 'function' || statusId === null || statusId === undefined) return { ok: false };
+  const histories = [];
+  try {
+    let startAt = 0;
+    for (let page = 0; page < HISTORY_MAX_PAGES; page += 1) {
+      const response = await fetchChangelogRaw(key, startAt);
+      if (response?.status !== 200) return { ok: false };
+      const body = JSON.parse(await response.text());
+      const values = Array.isArray(body?.values) ? body.values : null;
+      if (values === null) return { ok: false };
+      histories.push(...values);
+      if (body.isLast === true || values.length === 0) return { ok: true, date: completionFromHistory(histories, statusId) };
+      startAt += values.length;
+      if (typeof body.total === 'number' && startAt >= body.total) return { ok: true, date: completionFromHistory(histories, statusId) };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export { HISTORY_PAGE };

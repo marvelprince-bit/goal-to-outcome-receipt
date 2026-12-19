@@ -9,6 +9,8 @@
  */
 
 export const JIRA_ISSUE_FIELDS = 'summary,status,issuetype,resolution,resolutiondate,created,duedate';
+export const HISTORY_PAGE = 100;
+export const HISTORY_MAX_PAGES = 5;
 export const KNOWN_STATUS_CATEGORIES = Object.freeze(['new', 'indeterminate', 'done']);
 
 const KEY_PATTERN = /^[A-Z][A-Z0-9_]+-[1-9][0-9]*$/;
@@ -96,7 +98,27 @@ export function normalizeJiraIssue(raw) {
     dueDate: evidence.dueDate ?? null,
   };
 
-  return { ok: true, evidence, display, warnings };
+  const statusId = typeof status.id === 'string' || typeof status.id === 'number' ? String(status.id) : null;
+  return { ok: true, evidence, display, warnings, statusId };
+}
+
+/**
+ * The date a done issue last moved into the status it is in now, from Jira's status history (changelog pages).
+ * Returns the ISO timestamp, or null when the history does not show it (no transition into that status, which includes
+ * an issue created in that status). It is a date Jira recorded, not a guess; a null is never turned into a date.
+ */
+export function completionFromHistory(histories, statusId) {
+  if (!Array.isArray(histories) || statusId === null || statusId === undefined) return null;
+  let latest = null;
+  for (const h of histories) {
+    if (!isObject(h) || typeof h.created !== 'string' || Number.isNaN(Date.parse(h.created)) || !Array.isArray(h.items)) continue;
+    for (const item of h.items) {
+      if (isObject(item) && item.field === 'status' && String(item.to) === String(statusId)) {
+        if (latest === null || Date.parse(h.created) > Date.parse(latest)) latest = h.created;
+      }
+    }
+  }
+  return latest;
 }
 
 /**
