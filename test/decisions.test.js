@@ -73,7 +73,8 @@ test('task creation after rejection is refused; after approval creates once with
   assert.equal(a.task.issueKey, 'KAN-9');
   assert.equal(b.alreadyCreated, true);
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].fields.labels, ['outcome-receipt']);
+  assert.equal(calls[0].fields.labels[0], 'outcome-receipt');
+  assert.match(calls[0].fields.labels[1], /^gtor-[0-9a-f]{16}$/);
   assert.equal(calls[0].fields.project.key, 'KAN');
   const body = JSON.stringify(calls[0].fields.description);
   assert.match(body, /Acceptance criteria/);
@@ -310,4 +311,41 @@ test('monitor: compares only the latest receipt\'s issues, not every issue ever 
   assert.deepEqual(asked[0], ALL.slice(0, 2));
   assert.equal(out.liveChanged, 0);
   assert.equal((await dec.getDrift('MULTI-1')).changed, false);
+});
+
+test('a rejection that lands while the task is being prepared wins: no task is created', async () => {
+  const { kv, dec } = await setup();
+  await dec.decide({ contractId: 'RET-1', digest: D, actionId: 'x', status: 'approved', by: 'u', nowIso: 't' });
+  let first = true;
+  const racing = { ...dec, decisionsFor: async (...a) => { const r = await dec.decisionsFor(...a); if (!first) return r; first = false; await dec.decide({ contractId: 'RET-1', digest: D, actionId: 'x', status: 'rejected', by: 'u2', nowIso: 't2' }).catch(() => {}); return r; } };
+  const calls = [];
+  const r = await createApprovedTask({ decisions: racing, kv, jira: jiraOk(calls), contractId: 'RET-1', digest: D, actionId: 'x', linkedKeys: ['KAN-1'], by: 'u', nowIso: 't' });
+  assert.equal(r.error.code, 'NOT_APPROVED');
+  assert.equal(calls.length, 0);
+});
+
+test('a server error that may have committed the task keeps the marker, and the next attempt finds the task by its label', async () => {
+  const { kv, dec } = await setup();
+  await dec.decide({ contractId: 'RET-1', digest: D, actionId: 'x', status: 'approved', by: 'u', nowIso: 't' });
+  let label = null;
+  const flaky = { createIssue: async (b) => { label = b.fields.labels[1]; return { status: 502, text: async () => 'bad gateway' }; } };
+  const r1 = await createApprovedTask({ decisions: dec, kv, jira: flaky, contractId: 'RET-1', digest: D, actionId: 'x', linkedKeys: ['KAN-1'], by: 'u', nowIso: 't', nowMs: 1000 });
+  assert.equal(r1.error.code, 'UNCERTAIN');
+  const calls = [];
+  const jira = { ...jiraOk(calls), findByLabel: async (p, l) => (l === label ? [{ key: 'KAN-7', id: '7' }] : []) };
+  const r2 = await createApprovedTask({ decisions: dec, kv, jira, contractId: 'RET-1', digest: D, actionId: 'x', linkedKeys: ['KAN-1'], by: 'u', nowIso: 't', nowMs: 1000 + 3 * 60 * 1000 });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.task.issueKey, 'KAN-7');
+  assert.equal(calls.length, 0);
+});
+
+test('when Jira has no task with the label, the retry creates exactly one', async () => {
+  const { kv, dec } = await setup();
+  await dec.decide({ contractId: 'RET-1', digest: D, actionId: 'x', status: 'approved', by: 'u', nowIso: 't' });
+  await createApprovedTask({ decisions: dec, kv, jira: { createIssue: async () => ({ status: 503, text: async () => '' }) }, contractId: 'RET-1', digest: D, actionId: 'x', linkedKeys: ['KAN-1'], by: 'u', nowIso: 't', nowMs: 1000 });
+  const calls = [];
+  const jira = { ...jiraOk(calls), findByLabel: async () => [] };
+  const r = await createApprovedTask({ decisions: dec, kv, jira, contractId: 'RET-1', digest: D, actionId: 'x', linkedKeys: ['KAN-1'], by: 'u', nowIso: 't', nowMs: 1000 + 3 * 60 * 1000 });
+  assert.equal(r.ok, true);
+  assert.equal(calls.length, 1);
 });

@@ -85,10 +85,10 @@ describe('hypothesis generation: instructions and one repair round', () => {
     assert.equal(r.hypotheses.length, 1);
   });
 
-  it('never more than one repair call, and never when three were already accepted', async () => {
+  it('at most two repair calls when nothing was accepted, and none when three were already accepted', async () => {
     let n = 0;
     await generateHypotheses({ inv, llm: async () => { n += 1; return respond([bad]); }, kv: memoryKv() });
-    assert.equal(n, 2);
+    assert.equal(n, 3);
     let m = 0;
     const ok3 = { ...ok2, angle: 'other_factors', statement: 'Factors outside the linked work might have changed the level of the measure, so a comparison could show whether that is so.' };
     await generateHypotheses({ inv, llm: async () => { m += 1; return respond([ok1, ok2, ok3, bad]); }, kv: memoryKv() });
