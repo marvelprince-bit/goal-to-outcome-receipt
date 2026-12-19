@@ -179,16 +179,16 @@ describe('handlers: previewReceipt reaches the unchanged engine', () => {
       ],
       contractDate: '2026-01-01',
       asOf: retention.asOf,
-      ruleLevel: 3,
+      ruleLevel: 4,
     });
-    const outcome = computeOutcome({ contract: retention.contract, series: parsed.rows, asOf: retention.asOf, ruleLevel: 3 });
+    const outcome = computeOutcome({ contract: retention.contract, series: parsed.rows, asOf: retention.asOf, ruleLevel: 4 });
     const expected = buildReceiptCore({
       subject: { type: 'contract', id: 'RET-1', name: 'Improve retention' },
       contract: retention.contract,
       delivery,
       outcome,
       dataset: { hash: parsed.hash, rowCount: parsed.rowCount },
-      ruleLevel: 3,
+      ruleLevel: 4,
     });
     assert.equal(r.receipt.fingerprint, expected.fingerprint);
     assert.deepEqual(r.receipt.verdict, { delivery: 'completed', outcome: 'not_achieved' });

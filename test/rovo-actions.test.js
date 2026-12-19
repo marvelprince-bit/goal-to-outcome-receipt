@@ -191,7 +191,8 @@ describe('rovo investigateGap', () => {
     await save.saveReceipt(payload('RET-1'));
     const r = await actions.investigateGap({ contractId: 'RET-1' });
     assert.equal(r.ok, true);
-    assert.match(r.status, /Pending approval/);
+    assert.match(r.status, /not checked/);
+    assert.equal(r.decisionState, 'not_checked');
     assert.ok(r.findings.length > 0);
     assert.ok(r.actions.every((a) => a.status === 'pending_approval'));
     assert.deepEqual(r.hypotheses, []);
@@ -295,5 +296,65 @@ describe('rovo:mcp module and app.rovo metadata', () => {
     assert.ok(/description: (.{1,100})\n/.test(b), 'description is at most 100 characters');
     const kws = [...b.matchAll(/^\s+- ([\w-]+)$/gm)].map((x) => x[1]);
     assert.ok(kws.join('').length <= 50, 'keywords total at most 50 characters');
+  });
+});
+
+describe('investigateGap shows current human decisions', () => {
+  it('reports approved and created for a decided action, pending for the rest, and writes nothing', async () => {
+    const { createDecisionStore, keys } = await import('../forge-app/src/decisions.js');
+    const { kv, store, save, actions: plain } = setup();
+    await save.saveReceipt(payload('RET-1'));
+    const base = await plain.investigateGap({ contractId: 'RET-1' });
+    assert.equal(base.decisionState, 'not_checked');
+    assert.doesNotMatch(base.status, /^Pending approval/);
+    assert.match(base.status, /not checked/);
+    assert.ok(base.actions.every((a) => !a.decision));
+
+    const decisions = createDecisionStore(kv);
+    const fresh = createAgentActions({ store, decisions, getDeliveryEvidence: () => ({ ok: false }), now: () => new Date('2026-07-10T12:00:00Z') });
+    const first = base.actions[0].id;
+    const { digest, contractId } = base;
+    const inv = { ...base };
+    delete inv.rules; delete inv.scope; delete inv.decisionState; delete inv.proposalStatus;
+    inv.status = base.proposalStatus;
+    await decisions.saveInvestigation({ contractId, investigation: inv, source: 'user', by: 'u1', nowIso: '2026-07-10T12:00:00Z' });
+    assert.equal((await decisions.decide({ contractId, digest, actionId: first, status: 'approved', by: 'u1', nowIso: '2026-07-10T12:01:00Z' })).ok, true);
+    await kv.setIfAbsent(keys.task(contractId, digest, first), { state: 'created', issueKey: 'GTOR-17', by: 'u1', at: '2026-07-10T12:02:00Z' });
+
+    const before = JSON.stringify([...kv.data.entries()]);
+    const writesBefore = kv.writes.length;
+    const r = await fresh.investigateGap({ contractId: 'RET-1' });
+    assert.equal(r.decisionState, 'checked');
+    const byId = Object.fromEntries(r.actions.map((a) => [a.id, a]));
+    assert.deepEqual(byId[first].decision, { state: 'approved', taskKey: 'GTOR-17' });
+    assert.equal(byId[first].status, 'pending_approval', 'the immutable proposal keeps its generated status');
+    for (const a of r.actions.filter((x) => x.id !== first)) assert.equal(a.decision.state, 'pending');
+    assert.match(r.rules.join(' '), /only when its decision\.state is pending/);
+    assert.equal(kv.writes.length, writesBefore);
+    assert.equal(JSON.stringify([...kv.data.entries()]), before);
+  });
+});
+
+describe('getReceipt shows decision counts', () => {
+  it('summarises the newest recorded investigation without changing the receipt summary', async () => {
+    const { createDecisionStore, keys } = await import('../forge-app/src/decisions.js');
+    const { kv, store, save, actions: plain } = setup();
+    await save.saveReceipt(payload('RET-1'));
+    const decisions = createDecisionStore(kv);
+    const agent = createAgentActions({ store, decisions, getDeliveryEvidence: () => ({ ok: false }) });
+    assert.equal((await agent.getReceipt({ contractId: 'RET-1' })).actionDecisions, undefined);
+    const base = await plain.investigateGap({ contractId: 'RET-1' });
+    const inv = { ...base }; delete inv.rules; delete inv.scope; delete inv.decisionState; delete inv.proposalStatus; inv.status = base.proposalStatus;
+    await decisions.saveInvestigation({ contractId: 'RET-1', investigation: inv, source: 'user', by: 'u1', nowIso: '2026-07-10T12:00:00Z' });
+    const [a0, a1] = base.actions;
+    await decisions.decide({ contractId: 'RET-1', digest: base.digest, actionId: a0.id, status: 'approved', by: 'u1', nowIso: '2026-07-10T12:01:00Z' });
+    await kv.setIfAbsent(keys.task('RET-1', base.digest, a0.id), { state: 'created', issueKey: 'GTOR-17' });
+    await decisions.decide({ contractId: 'RET-1', digest: base.digest, actionId: a1.id, status: 'rejected', by: 'u1', nowIso: '2026-07-10T12:02:00Z' });
+    const writes = kv.writes.length;
+    const r = await agent.getReceipt({ contractId: 'RET-1' });
+    assert.equal(kv.writes.length, writes);
+    assert.deepEqual(r.actionDecisions, { investigationDigest: base.digest, total: base.actions.length, pending: base.actions.length - 2, approved: 1, rejected: 1, needsMore: 0, tasks: ['GTOR-17'] });
+    assert.equal(r.ok, true);
+    assert.ok(r.receipt);
   });
 });
