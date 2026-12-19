@@ -8,7 +8,7 @@
  *  - An empty list of issues is never turned into delivery evidence (see toDeliveryEvidence).
  */
 
-export const JIRA_ISSUE_FIELDS = 'summary,status,issuetype,resolution,created,duedate';
+export const JIRA_ISSUE_FIELDS = 'summary,status,issuetype,resolution,resolutiondate,created,duedate';
 export const KNOWN_STATUS_CATEGORIES = Object.freeze(['new', 'indeterminate', 'done']);
 
 const KEY_PATTERN = /^[A-Z][A-Z0-9_]+-[1-9][0-9]*$/;
@@ -83,6 +83,7 @@ export function normalizeJiraIssue(raw) {
   if (resolution !== undefined) evidence.resolution = resolution;
   if (typeof f.created === 'string' && f.created !== '') evidence.createdAt = f.created;
   if (typeof f.duedate === 'string' && f.duedate !== '') evidence.dueDate = f.duedate;
+  if (typeof f.resolutiondate === 'string' && f.resolutiondate !== '') evidence.resolvedAt = f.resolutiondate;
 
   const display = {
     key,
