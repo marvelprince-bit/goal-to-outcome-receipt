@@ -723,7 +723,9 @@ export function createReceiptStore(kv, { legacyNoPromiseCheck = false } = {}) {
             if (typeof it?.key === 'string' && !firstLinked[it.key]) firstLinked[it.key] = { version: receipts[i]?.version ?? i + 1, at };
           }
         });
-        return { ok: true, receipts, integrity, proofs, sources, acquisitions, firstLinked, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok), chainVerified: integrity.length > 0 && integrity.every((i) => i.ok) && proofs.every((p) => p.ok === true) };
+        // The rule the latest version was calculated under, so the monitor can re-read its evidence the same way.
+        const latestRule = proofsRaw.length ? proofsRaw[proofsRaw.length - 1]?.inputs?.deliveryRule ?? null : null;
+        return { ok: true, receipts, integrity, proofs, sources, acquisitions, firstLinked, latestRule, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok), chainVerified: integrity.length > 0 && integrity.every((i) => i.ok) && proofs.every((p) => p.ok === true) };
       } catch (e) {
         return fail('STORAGE_UNAVAILABLE', 'Receipt storage could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
       }
