@@ -209,7 +209,7 @@ export function EvidenceMap({ r, contractId, verified, witness = null }) {
   const sealNote = w1 ? (w1.sealed ? `sealed ${day(w1.sealedAt)}${w1.beforeWindowOpened ? ', before the window opened' : ''}` : 'not sealed with this app') : 'not sealed yet';
 
   const nodes = [
-    { id: 'goal', done: goals?.ok && goals.goals?.length > 0, title: goals?.ok && goals.goals?.length ? goals.goals[0].name : 'No goal linked', meta: goals?.ok ? 'via Teamwork Graph' : 'not read' },
+    { id: 'goal', done: goals?.ok && goals.goals?.length > 0, title: goals?.ok && goals.goals?.length ? goals.goals[0].name : goals?.ok ? (goals.parentUnchecked ? 'Parent epic not checked' : 'No goal linked') : 'Goal not read', meta: goals?.ok ? (goals.cached ? `last confirmed ${day(goals.confirmedAt)}, live check unavailable` : 'via Teamwork Graph') : 'Teamwork Graph unavailable' },
     { id: 'commit', done: true, title: `Target ${v1 ? tv(v1.contract.target) : tv(o.target)}`, meta: v1 ? `v1 approved ${day(v1.approvedAt)}, ${sealNote}` : 'recorded' },
     { id: 'jira', done: keys.length > 0, title: `${keys.length} linked issue${keys.length === 1 ? '' : 's'}`, meta: `${d.done ?? 0} done` },
     { id: 'verify', done: true, title: c?.drift?.differs ? `${word(c.drift.originalStatus)} against the original` : word(c?.drift?.originalStatus ?? r.verdict.outcome), meta: `${c?.drift?.differs ? `${word(c.drift.currentStatus)} against the amended. ` : ''}${verified === true ? 'Receipt verified' : verified === false ? 'Check failed' : 'Preview'}` },
@@ -224,11 +224,14 @@ export function EvidenceMap({ r, contractId, verified, witness = null }) {
       case 'goal':
         return goals?.ok && goals.goals?.length
           ? <><p>{keys[0]} contributes to {goals.goals.map((g) => g.name).join(', ')}.</p><p className="note">Read live from Teamwork Graph when this page opened. It is shown beside the receipt and is not part of what the receipt seals.</p></>
-          : <p>{keys[0] ? `${keys[0]} is not linked to an Atlassian goal that you can see, or goals could not be read on this site.` : 'No Jira issue is linked yet.'} Nothing is assumed.</p>;
+          : !keys[0] ? <p>No Jira issue is linked yet. Nothing is assumed.</p>
+          : goals?.ok === false ? <p>Teamwork Graph could not be read, so whether {keys[0]} has a goal is not known. This is not the same as having no goal. Nothing is assumed.</p>
+          : goals?.parentUnchecked ? <p>{keys[0]} has no goal of its own, and its parent {goals.parentKey} could not be read, so a goal through the parent was not checked. Nothing is assumed.</p>
+          : <p>{keys[0]} is not linked to an Atlassian goal that you can see. Nothing is assumed.</p>;
       case 'commit':
         return <><p>The promise as first recorded: {v1 ? `target ${tv(v1.contract.target)}, observation ${v1.contract.observation?.start} to ${v1.contract.observation?.end}, baseline ${v1.contract.baseline?.start} to ${v1.contract.baseline?.end}` : `target ${tv(o.target)}`}.</p>{v1?.approvedAt && <p className="note">Approved {day(v1.approvedAt)}; {sealNote}. {w1?.sealed ? '' : 'The approval date is taken from the input and is not proof of when the promise was made. '}Later versions can amend it, but never rewrite it.</p>}</>;
       case 'jira':
-        return <><p>{d.done} of {d.total} linked work items are done{d.addedAfterContract ? `; ${d.addedAfterContract} added after the promise was made` : ''}.</p><p className="keys">{keys.map((k) => <code key={k}>{k}</code>)}</p><p className="mono">Evidence digest {d.evidence?.digest?.slice(0, 24)}...</p></>;
+        return <><p>{d.done} of {d.total} linked work items are done{d.addedAfterContract ? `; ${d.addedAfterContract} created in Jira after the promise date` : ''}${d.doneAfterAsOf ? `; ${d.doneAfterAsOf} finished after ${o.asOf ?? 'the assessment date'} and counted as open` : ''}.</p><p className="keys">{keys.map((k) => <code key={k}>{k}</code>)}</p><p className="mono">Evidence digest {d.evidence?.digest?.slice(0, 24)}...</p></>;
       case 'verify':
         return <><p>{r.headline}</p>{(d.steps ?? []).concat(o.steps ?? []).map((s) => <p key={s.label} className="step"><b>{s.label}</b> {s.formula} <strong>{s.result}</strong></p>)}<p className="mono">Fingerprint {String(r.fingerprint).slice(0, 24)}...</p></>;
       case 'amend':

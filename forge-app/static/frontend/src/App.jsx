@@ -240,7 +240,7 @@ function ContractTab({ form, set, amendments, setAmendments, onExample }) {
           </select>
         </Field>
         <Field label="Target value"><input {...bind('target')} inputMode="decimal" placeholder="80" /></Field>
-        <Field label="Contract date" hint="Work added to Jira after this date is counted as scope added."><input type="date" {...bind('contractDate')} /></Field>
+        <Field label="Contract date" hint="Work created in Jira after this date is counted as scope added. Jira records when an issue was created, not when it was linked to this receipt."><input type="date" {...bind('contractDate')} /></Field>
         <Field label="Baseline start"><input type="date" {...bind('baselineStart')} /></Field>
         <Field label="Baseline end"><input type="date" {...bind('baselineEnd')} /></Field>
         <Field label="Baseline value (optional)" hint="Leave blank to use the mean of the CSV inside the baseline window."><input {...bind('baselineValue')} inputMode="decimal" /></Field>
@@ -366,7 +366,7 @@ function JiraTab({ keysText, setKeysText, form, evidence, setEvidence }) {
         <div className={`box ${evidence.delivery.status === 'completed' ? 'ok' : 'info'}`}>
           <strong>Delivery: {evidence.delivery.status.replace(/_/g, ' ')}</strong>
           <p>{evidence.delivery.steps[0].formula} ({evidence.delivery.steps[0].result})</p>
-          <p>Added after contract date: {evidence.delivery.addedAfterContract}. Open past due: {evidence.delivery.overdueOpen}.</p>
+          <p>Created in Jira after the contract date: {evidence.delivery.addedAfterContract}. Open past due: {evidence.delivery.overdueOpen}.</p>
         </div>
       )}
       {evidence?.ok && <Warnings warnings={evidence.warnings} />}
@@ -585,7 +585,7 @@ function MetricsPanel({ r }) {
               <span style={{ width: bar(overdue / total), background: '#c9372c' }} />
             </div>
             <p className="legend"><i style={{ background: '#1f845a' }} />done <i style={{ background: '#7a869a' }} />open <i style={{ background: '#c9372c' }} />open and overdue</p>
-            {added > 0 && <p className="note">{added} of these {added === 1 ? 'was' : 'were'} added after the promise was made.</p>}
+            {added > 0 && <p className="note">{added} of these {added === 1 ? 'was' : 'were'} created in Jira after the promise date.</p>}
           </figure>
         )}
         {prog !== null && (
@@ -600,6 +600,43 @@ function MetricsPanel({ r }) {
       </div>
       {steps}
     </section>
+  );
+}
+
+/**
+ * Every date in the receipt, labelled by where it comes from: typed in by a person, or recorded by this app's own clock.
+ * The two are never mixed: an entered date is a claim, a recorded one is a witness.
+ */
+function DatesBox({ r, witness }) {
+  const d = r.delivery ?? {};
+  const o = r.outcome ?? {};
+  const rows = [];
+  if (o.asOf) rows.push({ when: o.asOf, what: 'Assessed as of', src: 'entered', note: 'Readings dated after it are not counted. Jira work is judged as it stood on this date, using Jira\'s resolution and creation dates.' });
+  for (const v of r.commitments?.versions ?? []) {
+    if (v.approvedAt) rows.push({ when: fmtWhen(v.approvedAt), what: `Promise v${v.version} approved`, src: 'entered', note: 'Taken from the input. Not proof of when the promise was made.' });
+  }
+  for (const w of witness?.versions ?? []) {
+    if (w.sealed) rows.push({ when: fmtWhen(w.sealedAt), what: `Promise v${w.version} sealed`, src: 'recorded', note: 'This app held this exact promise at this time.' });
+  }
+  if (r.createdAt) rows.push({ when: fmtWhen(r.createdAt), what: 'Receipt saved', src: 'recorded', note: 'Jira was read at this moment.' });
+  if (rows.length === 0) return null;
+  return (
+    <div className="box info dates-box">
+      <strong>Dates in this receipt</strong>
+      <table>
+        <tbody>
+          {rows.map((x, i) => (
+            <tr key={i}><th>{x.what}</th><td>{x.when}</td><td><em>{x.src === 'recorded' ? 'Recorded by this app' : 'Entered by a person'}</em></td><td className="note">{x.note}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      {(d.doneAfterAsOf || d.createdAfterAsOf) ? (
+        <p className="note">
+          {d.doneAfterAsOf ? `${d.doneAfterAsOf} linked item${d.doneAfterAsOf === 1 ? ' was' : 's were'} finished after ${o.asOf}, so ${d.doneAfterAsOf === 1 ? 'it is' : 'they are'} counted as open on that date. ` : ''}
+          {d.createdAfterAsOf ? `${d.createdAfterAsOf} linked item${d.createdAfterAsOf === 1 ? ' was' : 's were'} created after ${o.asOf} and ${d.createdAfterAsOf === 1 ? 'is' : 'are'} left out.` : ''}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -622,6 +659,7 @@ function ReceiptBody({ r, stamp, warnings, series = null, trust = { kind: 'previ
         <p className="note">The outcome verdict is against the current promise. Against the original promise it is {label(drift.originalStatus).toLowerCase()}.</p>
       )}
       <EvidenceMap r={r} contractId={contractId} verified={verified} witness={witness} />
+      <DatesBox r={r} witness={witness} />
       <details className="more-views">
         <summary>More views of the same numbers</summary>
         <PromiseChart r={r} />
@@ -641,6 +679,7 @@ function ReceiptBody({ r, stamp, warnings, series = null, trust = { kind: 'previ
         </>
       ) : null}
       {o.reasons?.length > 0 && <ul>{o.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+      {o.notes?.length > 0 && <ul className="note">{o.notes.map((x, i) => <li key={i}>{x}</li>)}</ul>}
       <h4>Limitations</h4>
       <ul>{r.limitations.map((l, i) => <li key={i}>{l}</li>)}</ul>
       <p className="mono">{r.dataset?.hash ? `Dataset ${r.dataset.hash.slice(0, 16)}... (${r.dataset.rowCount} rows). ` : ''}Fingerprint {r.fingerprint}</p>
@@ -1154,6 +1193,17 @@ function SavedTab({ form }) {
               <small className="note">{history.witness.note}</small>
             </div>
           )}
+          {history.firstLinked && Object.keys(history.firstLinked).length > 0 && (
+            <div className="box info">
+              <strong>When each issue was first linked</strong>
+              <div className="note">Recorded by this app, the first time a saved version included the issue. This is not the issue's Jira creation date.</div>
+              <ul>
+                {Object.entries(history.firstLinked).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => (
+                  <li key={k}><code>{k}</code>: version {v.version}{v.at ? `, ${fmtWhen(v.at)}` : ''}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {history.acquisitions?.length > 0 && (
             <div className="box info">
               <strong>Evidence acquisition log</strong>
@@ -1242,6 +1292,9 @@ function GoalLine({ issueKey }) {
         {why && <span className="goal-why"> {g.error.code}: {g.error.message}</span>}
       </p>
     );
+  }
+  if (g.goals.length === 0 && g.parentUnchecked) {
+    return <p className="note goal-line">{issueKey} has no goal of its own. Its parent {g.parentKey} could not be read, so a goal through the parent was not checked.</p>;
   }
   if (g.goals.length === 0) {
     // A new site often has no goal linked, and may have the Goals app switched off. Say how to fix it, in place.
