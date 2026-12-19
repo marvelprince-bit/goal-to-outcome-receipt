@@ -226,9 +226,27 @@ export function computeOutcome({ contract, series, asOf }) {
     status = achieved ? OUTCOME_STATUS.ACHIEVED : OUTCOME_STATUS.NOT_ACHIEVED;
   }
 
+  // Notes are cautions about how far the number can be trusted. They never change the verdict or the reasons.
+  const notes = [];
+  const aggregation = 'Each figure is the equal-weighted mean of every reading inside its window.';
+  if (obsPts.length > obsPeriods && obsPeriods > 0) {
+    notes.push(`The observation window has ${obsPts.length} readings in ${obsPeriods} ${cadenceUnit(cadence, obsPeriods)}. Every reading counts equally, so a period with more readings weighs more.`);
+  }
+  if (baselineSource === 'series' && basePts.length > basePeriods && basePeriods > 0) {
+    notes.push(`The baseline has ${basePts.length} readings in ${basePeriods} ${cadenceUnit(cadence, basePeriods)}. Every reading counts equally.`);
+  }
+  if (baselineSource === 'series' && basePeriods >= minPoints && basePeriods < 2 * minPoints) {
+    notes.push(`The baseline covers only ${basePeriods} ${cadenceUnit(cadence, basePeriods)}. Ordinary variation in a baseline this short can be as large as the movement being claimed.`);
+  }
+  if (baselineSource === 'contract') {
+    notes.push('The baseline value was stated in the contract, not computed from the series, so it cannot be checked against the data here.');
+  }
+
   return {
     status,
     reasons,
+    notes,
+    aggregation,
     direction,
     cadence,
     asOf,

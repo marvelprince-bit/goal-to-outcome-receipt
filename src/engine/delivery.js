@@ -27,9 +27,28 @@ export function computeDelivery({ issues, contractDate, asOf, excludedResolution
   if (asOfMs === null) errors.push('asOf must be a valid date (YYYY-MM-DD).');
   if (errors.length) throw new ContractError(errors);
 
+  // Jira is read when the receipt is made, which can be after the assessment date. An issue resolved after that date
+  // was still open on it, and an issue created after it did not exist yet. Both are judged as of the assessment date,
+  // using Jira's own resolution and creation dates. An issue without a resolution date keeps its current status.
+  const createdAfterAsOf = [];
+  const asOfIssues = [];
+  let doneAfterAsOf = 0;
+  for (const issue of issues) {
+    const created = parseISODate(day(issue.createdAt));
+    if (created !== null && created > asOfMs) { createdAfterAsOf.push(issue); continue; }
+    const resolved = parseISODate(day(issue.resolvedAt));
+    if (issue.statusCategory === 'done' && resolved !== null && resolved > asOfMs) {
+      doneAfterAsOf += 1;
+      const { resolution: _r, ...rest } = issue;
+      asOfIssues.push({ ...rest, statusCategory: 'indeterminate' });
+      continue;
+    }
+    asOfIssues.push(issue);
+  }
+
   const counted = [];
   const excluded = [];
-  for (const issue of issues) {
+  for (const issue of asOfIssues) {
     if (issue.statusCategory === 'done' && issue.resolution && excludedResolutions.includes(issue.resolution)) {
       excluded.push(issue);
     } else {
@@ -75,10 +94,13 @@ export function computeDelivery({ issues, contractDate, asOf, excludedResolution
     overdueOpen,
     completionRatio,
     evidence,
+    // Present only when it applies, so receipts where nothing changed keep exactly the fields they always had.
+    ...(doneAfterAsOf > 0 ? { doneAfterAsOf } : {}),
+    ...(createdAfterAsOf.length > 0 ? { createdAfterAsOf: createdAfterAsOf.length } : {}),
     steps: [
       {
         label: 'Delivery',
-        formula: `${done} done of ${total} counted work items (${excluded.length} excluded as cancelled or duplicate)`,
+        formula: `${done} done of ${total} counted work items (${excluded.length} excluded as cancelled or duplicate${doneAfterAsOf ? `; ${doneAfterAsOf} finished after ${asOf}, counted as open` : ''}${createdAfterAsOf.length ? `; ${createdAfterAsOf.length} created after ${asOf}, left out` : ''})`,
         result: completionRatio === null ? 'no linked work' : `${Math.round(completionRatio * 1000) / 10}%`,
       },
     ],
