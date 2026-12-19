@@ -150,10 +150,6 @@
     "outcome": {
       "status": "achieved",
       "reasons": [],
-      "notes": [
-        "The baseline covers only 3 months. Ordinary variation in a baseline this short can be as large as the movement being claimed."
-      ],
-      "aggregation": "Each figure is the equal-weighted mean of every reading inside its window.",
       "direction": "increase",
       "cadence": "monthly",
       "asOf": "2026-07-10",
@@ -252,10 +248,6 @@
           "outcome": {
             "status": "not_achieved",
             "reasons": [],
-            "notes": [
-              "The baseline covers only 3 months. Ordinary variation in a baseline this short can be as large as the movement being claimed."
-            ],
-            "aggregation": "Each figure is the equal-weighted mean of every reading inside its window.",
             "direction": "increase",
             "cadence": "monthly",
             "target": 80,
@@ -327,10 +319,6 @@
           "outcome": {
             "status": "achieved",
             "reasons": [],
-            "notes": [
-              "The baseline covers only 3 months. Ordinary variation in a baseline this short can be as large as the movement being claimed."
-            ],
-            "aggregation": "Each figure is the equal-weighted mean of every reading inside its window.",
             "direction": "increase",
             "cadence": "monthly",
             "target": 70,
@@ -405,11 +393,11 @@
         "currentStatus": "achieved"
       }
     },
-    "fingerprint": "3fc2c3fd4842cc995ab9fbec40c11ae14b6faf36893408d269a8a7465b9ee8be"
+    "fingerprint": "db2693488ab4df525b673d4f7e41b7efb225d172dd93ad175ce54d1fda72fa4d"
   },
   "digests": {
     "input": "66c8cbc91ec13c76c4968b9bdcd4bb865349917e639c1982f6786c14f9351c27",
-    "result": "f15e96754df115ee383cb894e39801433faafeff47eb783afef989cc40e2bc28",
-    "proof": "8a5d8407380fe1641d94f83de4915b2ae60f028702c66fb3f64a9f4d7201a27d"
+    "result": "270238de910ca3e0252ca77ea1949033f81ceb7e320e883f4732868e9a5ffc74",
+    "proof": "9eb892417d6a2f65726200e95405992a9898f0887db4591a66081daf1ca7203e"
   }
 }
