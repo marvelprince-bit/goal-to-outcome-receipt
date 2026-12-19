@@ -36,6 +36,21 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
      */
     async sealPromise(payload = {}, ctx = {}) {
       if (!seals) return fail('SEALS_UNAVAILABLE', 'Sealing is not available.');
+      if (!ctx.accountId) return fail('NOT_PERMITTED', 'Sealing needs a signed-in person, so the seal can say who made it.');
+      // Once receipts exist for this contract id, only someone who may add a version to them may seal new promises for
+      // it: the same rule as saving. Before any receipt exists the id is unclaimed and anyone may seal it.
+      const sid = typeof payload?.subject?.id === 'string' ? payload.subject.id.trim() : '';
+      if (sid) {
+        const h = await store.history(subjectOf(sid));
+        if (h.ok && h.receipts.length > 0) {
+          const gate = await checkAccess(canViewIssues, h.linked, h.sources);
+          if (!gate.ok) {
+            return gate.error.code === 'NOT_PERMITTED'
+              ? fail('NOT_PERMITTED', 'You cannot seal a promise for this contract because you cannot see all of the Jira work its receipts link to.')
+              : gate;
+          }
+        }
+      }
       return seals.seal({ contractId: payload?.subject?.id, versions: payload?.versions, by: ctx.accountId ?? null, nowIso: now().toISOString() });
     },
 

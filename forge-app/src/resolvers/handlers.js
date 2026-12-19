@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { getIssueGoals } from '../graph/goals.js';
 import {
   ContractError,
@@ -53,6 +54,7 @@ async function pullMetricSeries({ searchPageRaw, metricSource, asOf }) {
   const jql = `(${s.jql}) AND ${s.dateField} >= "${s.from}" AND ${s.dateField} < "${dayAfterTo}" ORDER BY ${s.dateField} ASC`;
   const field = s.dateField === 'created' ? 'created' : 'resolutiondate';
   const dates = [];
+  const ids = [];
   let token = null;
   for (let page = 0; page < 60; page += 1) {
     let res;
@@ -70,7 +72,10 @@ async function pullMetricSeries({ searchPageRaw, metricSource, asOf }) {
     if (res.status === 400) return fail('JQL_INVALID', Array.isArray(body?.errorMessages) && body.errorMessages.length ? body.errorMessages.join(' ') : 'Jira rejected the query.');
     if (res.status === 401 || res.status === 403) return fail('JIRA_FORBIDDEN', 'You do not have permission to search Jira.');
     if (res.status !== 200 || !Array.isArray(body?.issues)) return fail('JIRA_ERROR', `Jira answered with status ${res.status}.`);
-    for (const i of body.issues) dates.push(i?.fields?.[field] ?? null);
+    for (const i of body.issues) {
+      dates.push(i?.fields?.[field] ?? null);
+      ids.push(i?.id === undefined || i?.id === null ? null : String(i.id));
+    }
     if (dates.length > MAX_METRIC_ISSUES) return fail('METRIC_TOO_LARGE', `More than ${MAX_METRIC_ISSUES} issues match. Narrow the query or the date range.`);
     if (body.isLast === true || !body.nextPageToken) {
       token = null;
@@ -82,6 +87,12 @@ async function pullMetricSeries({ searchPageRaw, metricSource, asOf }) {
   const built = buildCountSeries({ dates, source: s, asOf });
   if (!built.ok) return fail('METRIC_SERIES_INVALID', built.errors[0], { problems: built.errors });
   const csvText = rowsToCsvText(built.rows);
+  // Which issues were counted, not only how many: a fingerprint of the sorted issue ids. Two people whose queries match
+  // different issues can get identical counts; the counts alone would let one of them read a receipt built from issues
+  // they cannot see. Only the fingerprint is kept, never the ids.
+  const issueSetHash = ids.every((x) => typeof x === 'string' && x !== '')
+    ? createHash('sha256').update(JSON.stringify([...ids].sort())).digest('hex')
+    : null;
   return {
     ok: true,
     csvText,
@@ -97,6 +108,7 @@ async function pullMetricSeries({ searchPageRaw, metricSource, asOf }) {
       issuesCounted: built.issuesCounted,
       periods: built.rows.length,
       lastPeriod: built.rows[built.rows.length - 1].date,
+      issueSetHash,
       note: 'Counted by Jira as the person who ran it, so issues they cannot see are not in the count. The last incomplete period is left out.',
     },
   };
@@ -111,7 +123,8 @@ export const INTEGRATION_GATES = Object.freeze([
 ]);
 
 const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
-const GOAL_CACHE_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+// Short on purpose: a goal the person could see last week may no longer be visible to them.
+const GOAL_CACHE_MAX_AGE_MS = 24 * 3600 * 1000;
 const GOAL_CACHE_KEY_PART = /^[A-Za-z0-9:._-]{1,128}$/;
 
 function validateKeys(keys) {
@@ -188,7 +201,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
       if (!m.ok) return m;
       const parsed = parseSeriesCsv(m.csvText);
       if (parsed.errors.length) return fail('CSV_INVALID', parsed.errors[0], { problems: parsed.errors });
-      return { ok: true, dataSource: m.dataSource, rows: parsed.rows, hash: parsed.hash, rowCount: parsed.rowCount };
+      return { ok: true, dataSource: m.dataSource, rows: parsed.rows, hash: parsed.hash, issueSetHash: m.dataSource.issueSetHash ?? null, rowCount: parsed.rowCount };
     },
 
     /** Full receipt preview. Not stored, not versioned, not published. */
