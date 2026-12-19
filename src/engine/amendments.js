@@ -79,7 +79,7 @@ const day = (ms) => new Date(ms).toISOString().slice(0, 10);
  * Nothing here decides whether an amendment was legitimate. It only reports what changed, when, and whether the verdict depends on it.
  * @throws {ContractError}
  */
-export function evaluateCommitments({ versions, series, asOf, dataRecordedAt = null }) {
+export function evaluateCommitments({ versions, series, asOf, dataRecordedAt = null, asOfRule = false }) {
   const errors = [];
   if (!Array.isArray(versions) || versions.length === 0) throw new ContractError(['At least one contract version is required.']);
   let previousMs = -Infinity;
@@ -100,7 +100,7 @@ export function evaluateCommitments({ versions, series, asOf, dataRecordedAt = n
 
   const evaluated = parsed.map((v) => {
     try {
-      return { ...v, outcome: computeOutcome({ contract: v.contract, series, asOf }) };
+      return { ...v, outcome: computeOutcome({ contract: v.contract, series, asOf, asOfRule }) };
     } catch (e) {
       if (e instanceof ContractError) throw new ContractError(e.errors.map((m) => `Version ${v.version}: ${m}`));
       throw e;
@@ -219,8 +219,8 @@ export function summarizeCommitments(c) {
  * A receipt judged against the current promise, with the original promise replayed beside it.
  * Everything the base receipt guarantees still holds, and the attribution note stays the first limitation.
  */
-export function buildAmendedReceiptCore({ subject, versions, series, asOf, delivery, dataset, dataRecordedAt = null, generatedBy = ENGINE_ID }) {
-  const c = evaluateCommitments({ versions, series, asOf, dataRecordedAt });
+export function buildAmendedReceiptCore({ subject, versions, series, asOf, delivery, dataset, dataRecordedAt = null, generatedBy = ENGINE_ID, asOfRule = false }) {
+  const c = evaluateCommitments({ versions, series, asOf, dataRecordedAt, asOfRule });
   const base = buildReceiptCore({ subject, contract: c.current.contract, delivery, outcome: c.current.outcome, dataset, generatedBy });
   const commitments = summarizeCommitments(c);
   const { fingerprint: baseFingerprint, ...rest } = base;

@@ -18,7 +18,10 @@ const day = (s) => (typeof s === 'string' ? s.slice(0, 10) : null);
  * Issues closed with an excluded resolution (for example "Won't Do") are left out of the count so
  * that cancelled work does not inflate or deflate delivery.
  */
-export function computeDelivery({ issues, contractDate, asOf, excludedResolutions = DEFAULT_EXCLUDED_RESOLUTIONS }) {
+/** The counting rule a receipt was made with. Recorded in each proof, so a receipt always replays under its own rule. */
+export const DELIVERY_RULE_AS_OF = 'as-of';
+
+export function computeDelivery({ issues, contractDate, asOf, asOfRule = false, excludedResolutions = DEFAULT_EXCLUDED_RESOLUTIONS }) {
   const errors = [];
   if (!Array.isArray(issues)) errors.push('issues must be an array.');
   const contractMs = parseISODate(contractDate);
@@ -34,6 +37,8 @@ export function computeDelivery({ issues, contractDate, asOf, excludedResolution
   const asOfIssues = [];
   let doneAfterAsOf = 0;
   for (const issue of issues) {
+    // Receipts made before this rule existed counted Jira's status at the time of saving. They keep that rule.
+    if (!asOfRule) { asOfIssues.push(issue); continue; }
     const created = parseISODate(day(issue.createdAt));
     if (created !== null && created > asOfMs) { createdAfterAsOf.push(issue); continue; }
     const resolved = parseISODate(day(issue.resolvedAt));

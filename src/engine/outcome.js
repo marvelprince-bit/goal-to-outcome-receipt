@@ -79,7 +79,7 @@ function slopePerDay(points) {
  */
 const cadenceUnit = (cadence, n) => ({ daily: 'day', weekly: 'week', monthly: 'month' })[cadence] + (n === 1 ? '' : 's');
 
-export function computeOutcome({ contract, series, asOf }) {
+export function computeOutcome({ contract, series, asOf, asOfRule = false }) {
   const errors = validateOutcomeContract(contract);
   const asOfMs = parseISODate(asOf);
   if (asOfMs === null) errors.push('asOf must be a valid date (YYYY-MM-DD).');
@@ -101,9 +101,11 @@ export function computeOutcome({ contract, series, asOf }) {
     .filter((p) => p.t !== null && Number.isFinite(p.value))
     .sort((a, b) => a.t - b.t);
 
-  // Nothing measured after the as-of date can be known at the as-of date, so it is never counted.
-  const basePts = pts.filter((p) => p.t >= bs && p.t <= be && p.t <= asOfMs);
-  const obsPts = pts.filter((p) => p.t >= os && p.t <= oe && p.t <= asOfMs);
+  // Nothing measured after the as-of date can be known at the as-of date, so it is not counted. Receipts made before
+  // this rule keep the rule they were made with, so their proofs still replay exactly.
+  const known = (p) => !asOfRule || p.t <= asOfMs;
+  const basePts = pts.filter((p) => p.t >= bs && p.t <= be && known(p));
+  const obsPts = pts.filter((p) => p.t >= os && p.t <= oe && known(p));
 
   const steps = [];
   const reasons = [];
@@ -245,8 +247,8 @@ export function computeOutcome({ contract, series, asOf }) {
   return {
     status,
     reasons,
-    notes,
-    aggregation,
+    // Added with the as-of rule; receipts made before it have neither field.
+    ...(asOfRule ? { notes, aggregation } : {}),
     direction,
     cadence,
     asOf,

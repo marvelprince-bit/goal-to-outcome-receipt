@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { buildAmendedReceiptCore, ENGINE_ID } from './amendments.js';
 import { parseSeriesCsv } from './csv.js';
-import { computeDelivery } from './delivery.js';
+import { computeDelivery, DELIVERY_RULE_AS_OF } from './delivery.js';
 import { ContractError } from './errors.js';
 import { canonicalJson } from './receipt.js';
 
@@ -15,7 +15,9 @@ const rowsToCsv = (rows) => ['date,value', ...rows.map((r) => `${r.date},${r.val
 function replay(inputs) {
   const parsed = parseSeriesCsv(rowsToCsv(inputs.dataset.rows));
   if (parsed.errors.length) throw new ContractError(parsed.errors);
-  const delivery = computeDelivery({ issues: inputs.issues, contractDate: inputs.contractDate, asOf: inputs.asOf });
+  // The rule is part of the inputs, so it is covered by the input digest. A proof without it was made before the rule.
+  const asOfRule = inputs.deliveryRule === DELIVERY_RULE_AS_OF;
+  const delivery = computeDelivery({ issues: inputs.issues, contractDate: inputs.contractDate, asOf: inputs.asOf, asOfRule });
   return clean(
     buildAmendedReceiptCore({
       subject: inputs.subject,
@@ -25,6 +27,7 @@ function replay(inputs) {
       delivery,
       dataset: { hash: parsed.hash, rowCount: parsed.rowCount },
       dataRecordedAt: inputs.dataRecordedAt,
+      asOfRule,
     }),
   );
 }
@@ -40,7 +43,7 @@ function digestsFor(inputs, receipt, engine = ENGINE_ID) {
  * Package everything needed to recompute a receipt, together with the receipt and three digests.
  * Anyone can replay it offline with verifyProofPackage. The digests are checksums, not signatures.
  */
-export function buildProofPackage({ subject, versions, rows, issues, contractDate, asOf, dataRecordedAt = null, previousProofDigest = null }) {
+export function buildProofPackage({ subject, versions, rows, issues, contractDate, asOf, dataRecordedAt = null, previousProofDigest = null, deliveryRule = null }) {
   const parsed = parseSeriesCsv(rowsToCsv(rows));
   if (parsed.errors.length) throw new ContractError(parsed.errors);
   const inputs = clean({
@@ -52,6 +55,8 @@ export function buildProofPackage({ subject, versions, rows, issues, contractDat
     asOf,
     dataRecordedAt,
     previousProofDigest,
+    // Left out entirely when not set, so packages made without it stay byte for byte what they were.
+    ...(deliveryRule ? { deliveryRule } : {}),
   });
   const receipt = replay(inputs);
   return { schema: PROOF_SCHEMA, engine: ENGINE_ID, inputs, receipt, digests: digestsFor(inputs, receipt) };
