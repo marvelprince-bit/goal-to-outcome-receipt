@@ -18,10 +18,32 @@ const day = (s) => (typeof s === 'string' ? s.slice(0, 10) : null);
  * Issues closed with an excluded resolution (for example "Won't Do") are left out of the count so
  * that cancelled work does not inflate or deflate delivery.
  */
-/** The counting rule a receipt was made with. Recorded in each proof, so a receipt always replays under its own rule. */
-export const DELIVERY_RULE_AS_OF = 'as-of';
+/**
+ * Calculation rules. A receipt records the rule it was made with in its proof, and always replays under that rule, so
+ * a change to the calculation never alters a receipt that already exists. A change to what the engine outputs MUST get
+ * a new rule; test/rule-fixtures.test.js holds a frozen proof for every rule and fails if any of them stops replaying.
+ *   (none)   level 0  receipts made up to v60: Jira status when saved, every reading counted.
+ *   as-of    level 1  v62 to v63: work and readings judged as of the assessment date; outcome notes.
+ *            level 1.5 v64 recorded the same label with three more checks (baseline coverage limit, baseline.expected,
+ *                     undated completion). Both are released calculations, so a proof labelled as-of replays under
+ *                     either and the result says which one matched. No other label has more than one reading.
+ *   as-of-2  level 2  v65 on: baseline coverage limit, undated completion disclosed, coverage by distinct period in the
+ *                     limitations, and the date Jira was read recorded with the inputs.
+ */
+export const RULES = Object.freeze({ 'as-of': 1, 'as-of-2': 2 });
+export const CURRENT_RULE = 'as-of-2';
+export const CURRENT_RULE_LEVEL = RULES[CURRENT_RULE];
+/** Kept for callers of v62 to v64. */
+export const DELIVERY_RULE_AS_OF = CURRENT_RULE;
+/** Every calculation a recorded label has been released with, oldest first. */
+export const RULE_READINGS = Object.freeze({ 'as-of': [1, 1.5], 'as-of-2': [2] });
+// No label: up to v60 (level 0), and v61, which applied the level 1 calculation for a few minutes before labels existed.
+export const readingsOf = (rule) => (rule === undefined || rule === null ? [0, 1] : RULE_READINGS[rule] ?? null);
+/** The level of a recorded rule: 0 when none was recorded, null when the rule is unknown to this engine. */
+export const ruleLevelOf = (rule) => (rule === undefined || rule === null ? 0 : Object.prototype.hasOwnProperty.call(RULES, rule) ? RULES[rule] : null);
 
-export function computeDelivery({ issues, contractDate, asOf, asOfRule = false, excludedResolutions = DEFAULT_EXCLUDED_RESOLUTIONS }) {
+export function computeDelivery({ issues, contractDate, asOf, ruleLevel = 0, readOn = null, excludedResolutions = DEFAULT_EXCLUDED_RESOLUTIONS }) {
+  const asOfRule = ruleLevel >= 1;
   const errors = [];
   if (!Array.isArray(issues)) errors.push('issues must be an array.');
   const contractMs = parseISODate(contractDate);
@@ -50,7 +72,9 @@ export function computeDelivery({ issues, contractDate, asOf, asOfRule = false, 
       continue;
     }
     // Done, but Jira gives no resolution date: when it was finished cannot be checked, so it is counted as done and said so.
-    if (issue.statusCategory === 'done' && resolved === null) doneUndated += 1;
+    // Only from rule 2, and only when Jira was read after the assessment date: read on the day itself, status is current.
+    const readMs = parseISODate(readOn);
+    if (ruleLevel >= 1.5 && issue.statusCategory === 'done' && resolved === null && (readMs === null || readMs > asOfMs)) doneUndated += 1;
     asOfIssues.push(issue);
   }
 

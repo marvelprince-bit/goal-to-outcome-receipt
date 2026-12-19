@@ -44,7 +44,9 @@ export function investigateReceipt({ receipt, receiptVerified }) {
   const amended = views.amended;
 
   // Verified facts
-  if (d.status === 'completed') add('delivery', FINDING_KIND.FACT, 'Linked work is complete', `${d.done} of ${d.total} counted issues are done.`);
+  if (d.status === 'completed' && d.doneWithoutResolutionDate > 0) {
+    add('delivery', FINDING_KIND.CAUTION, 'Completion date not established', `${d.done} of ${d.total} counted issues are done now, but ${d.doneWithoutResolutionDate} ${d.doneWithoutResolutionDate === 1 ? 'has' : 'have'} no resolution date in Jira, so completion by the assessment date cannot be established.`);
+  } else if (d.status === 'completed') add('delivery', FINDING_KIND.FACT, 'Linked work is complete', `${d.done} of ${d.total} counted issues are done.`);
   else if (d.status === 'partial' || d.status === 'not_completed') add('delivery', FINDING_KIND.FACT, 'Linked work is not complete', `${d.done} of ${d.total} counted issues are done, ${d.open ?? d.total - d.done} still open.`);
   else add('delivery', FINDING_KIND.GAP, 'No linked work', 'No Jira work is linked, so delivery cannot be judged.');
 

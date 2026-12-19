@@ -39,17 +39,32 @@ export function buildHeadline(deliveryStatus, outcomeStatus) {
   return `${DELIVERY_CLAUSE[deliveryStatus]}; ${OUTCOME_CLAUSE[outcomeStatus]}.`;
 }
 
-function buildLimitations({ delivery, outcome }) {
+function buildLimitations({ delivery, outcome, ruleLevel = 0 }) {
   const out = [ATTRIBUTION_NOTE];
   if (outcome.status === OUTCOME_STATUS.INSUFFICIENT) {
     for (const r of outcome.reasons) out.push(`Insufficient evidence: ${r}`);
   }
-  const missing = outcome.observation.expected - outcome.observation.points;
-  if (outcome.status !== OUTCOME_STATUS.INSUFFICIENT && missing > 0) {
-    out.push(`${missing} of ${outcome.observation.expected} expected observation data points are missing.`);
-  }
-  if (outcome.observation.points > 0 && outcome.observation.points < 6) {
-    out.push(`Small sample: the verdict rests on ${outcome.observation.points} observation data points.`);
+  if (ruleLevel >= 2) {
+    // From rule 2, coverage is counted in distinct reporting periods: several readings in one period cannot fill another.
+    const periods = outcome.observation.periodsCovered ?? 0;
+    const missingPeriods = outcome.observation.expected - periods;
+    if (outcome.status !== OUTCOME_STATUS.INSUFFICIENT && missingPeriods > 0) {
+      out.push(`${missingPeriods} of ${outcome.observation.expected} expected observation periods have no data.`);
+    }
+    if (periods > 0 && periods < 6) {
+      out.push(`Small sample: the verdict rests on ${periods} observation period${periods === 1 ? '' : 's'} (${outcome.observation.points} reading${outcome.observation.points === 1 ? '' : 's'}).`);
+    }
+    if (delivery.doneWithoutResolutionDate > 0) {
+      out.push(`${delivery.doneWithoutResolutionDate} done linked work item${delivery.doneWithoutResolutionDate === 1 ? ' has' : 's have'} no resolution date in Jira, so completion by the assessment date cannot be established.`);
+    }
+  } else {
+    const missing = outcome.observation.expected - outcome.observation.points;
+    if (outcome.status !== OUTCOME_STATUS.INSUFFICIENT && missing > 0) {
+      out.push(`${missing} of ${outcome.observation.expected} expected observation data points are missing.`);
+    }
+    if (outcome.observation.points > 0 && outcome.observation.points < 6) {
+      out.push(`Small sample: the verdict rests on ${outcome.observation.points} observation data points.`);
+    }
   }
   if (outcome.preexistingTrend?.flagged) {
     out.push(
@@ -72,7 +87,7 @@ function buildLimitations({ delivery, outcome }) {
  * Assemble a receipt (without version or timestamp) from engine results.
  * The fingerprint covers everything that matters to the verdict, so identical inputs give an identical fingerprint.
  */
-export function buildReceiptCore({ subject, contract, delivery, outcome, dataset, generatedBy = 'outcome-receipt-engine/0.1.0' }) {
+export function buildReceiptCore({ subject, contract, delivery, outcome, dataset, generatedBy = 'outcome-receipt-engine/0.1.0', ruleLevel = 0 }) {
   const verdict = { delivery: delivery.status, outcome: outcome.status };
   const core = {
     schema: 'outcome-receipt/1',
@@ -83,7 +98,7 @@ export function buildReceiptCore({ subject, contract, delivery, outcome, dataset
     dataset: { hash: dataset.hash, rowCount: dataset.rowCount },
     verdict,
     headline: buildHeadline(delivery.status, outcome.status),
-    limitations: buildLimitations({ delivery, outcome }),
+    limitations: buildLimitations({ delivery, outcome, ruleLevel }),
     attribution: ATTRIBUTION_NOTE,
     generatedBy,
   };

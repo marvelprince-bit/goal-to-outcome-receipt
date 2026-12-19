@@ -61,6 +61,11 @@ export function normalizeClaim(input) {
 
 function judgeDelivery(receipt) {
   const d = receipt.delivery ?? {};
+  // The same standard as the receipt: done items without a resolution date cannot be shown to have been done by the
+  // assessment date, so completion is not verified while any remain.
+  if (d.status === 'completed' && d.doneWithoutResolutionDate > 0) {
+    return { verdict: V.UNKNOWN, evidence: `All ${d.total} counted issues are done now, but ${d.doneWithoutResolutionDate} ${d.doneWithoutResolutionDate === 1 ? 'has' : 'have'} no resolution date in Jira, so completion by the assessment date cannot be established.` };
+  }
   if (d.status === 'completed') return { verdict: V.VERIFIED, evidence: `All ${d.total} counted issues are done (${d.done} of ${d.total}).` };
   if (d.status === 'partial' || d.status === 'not_completed') {
     return { verdict: V.CONTRADICTED, evidence: `Only ${d.done} of ${d.total} counted issues are done.` };

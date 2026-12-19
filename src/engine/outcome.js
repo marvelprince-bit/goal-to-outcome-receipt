@@ -79,7 +79,8 @@ function slopePerDay(points) {
  */
 const cadenceUnit = (cadence, n) => ({ daily: 'day', weekly: 'week', monthly: 'month' })[cadence] + (n === 1 ? '' : 's');
 
-export function computeOutcome({ contract, series, asOf, asOfRule = false }) {
+export function computeOutcome({ contract, series, asOf, ruleLevel = 0 }) {
+  const asOfRule = ruleLevel >= 1;
   const errors = validateOutcomeContract(contract);
   const asOfMs = parseISODate(asOf);
   if (asOfMs === null) errors.push('asOf must be a valid date (YYYY-MM-DD).');
@@ -139,7 +140,7 @@ export function computeOutcome({ contract, series, asOf, asOfRule = false }) {
   // The missing-data limit applies to the baseline too: a baseline with half its periods empty is not a trustworthy
   // starting point. Applies to receipts made under the as-of rule; earlier receipts keep the rule they were made with.
   const baseExpected = expectedPoints(cadence, bs, be);
-  if (asOfRule && baselineSource === 'series' && baseExpected > 0) {
+  if (ruleLevel >= 1.5 && baselineSource === 'series' && baseExpected > 0) {
     const baseMissing = Math.max(0, 1 - basePeriods / baseExpected);
     if (baseMissing > maxMissing + EPS) {
       reasons.push(`${baseExpected - basePeriods} of ${baseExpected} expected baseline ${cadenceUnit(cadence, baseExpected)} have no data (${fmt(baseMissing * 100)}%); the limit is ${fmt(maxMissing * 100)}%.`);
@@ -262,7 +263,7 @@ export function computeOutcome({ contract, series, asOf, asOfRule = false }) {
     cadence,
     asOf,
     target,
-    baseline: { value: baselineValue, source: baselineSource, points: basePts.length, periodsCovered: basePeriods, ...(asOfRule ? { expected: baseExpected } : {}) },
+    baseline: { value: baselineValue, source: baselineSource, points: basePts.length, periodsCovered: basePeriods, ...(ruleLevel >= 1.5 ? { expected: baseExpected } : {}) },
     observation: {
       mean: observedMean,
       last: lastObserved,
