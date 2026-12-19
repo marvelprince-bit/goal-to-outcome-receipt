@@ -45,7 +45,7 @@ test('a seal keeps its first time and stores a fingerprint, not the contract', a
 test('a promise sealed before the window opened is shown as witnessed; the receipt itself is unchanged', async () => {
   const clock = { t: '2026-03-30T09:00:00Z' };
   const { h } = build(clock);
-  assert.equal((await h.sealPromise({ subject: { id: 'RET-1' }, versions: versionsOf(amendmentDemo).slice(0, 1) })).ok, true);
+  assert.equal((await h.sealPromise({ subject: { id: 'RET-1' }, versions: versionsOf(amendmentDemo).slice(0, 1) }, { accountId: 'u1' })).ok, true);
   clock.t = '2026-07-10T12:00:00Z';
   assert.equal((await h.saveReceipt(input())).ok, true);
   const hist = await h.getReceiptHistory({ subjectId: 'RET-1' });
@@ -64,7 +64,7 @@ test('sealing after the window opened or after the first receipt does not claim 
   const { h } = build(clock);
   assert.equal((await h.saveReceipt(input())).ok, true);
   clock.t = '2026-08-01T00:00:00Z';
-  await h.sealPromise({ subject: { id: 'RET-1' }, versions: versionsOf(amendmentDemo).slice(0, 1) });
+  await h.sealPromise({ subject: { id: 'RET-1' }, versions: versionsOf(amendmentDemo).slice(0, 1) }, { accountId: 'u1' });
   const w = (await h.getReceiptHistory({ subjectId: 'RET-1' })).witness;
   assert.equal(w.versions[0].beforeWindowOpened, false);
   assert.equal(w.versions[0].beforeFirstReceipt, false);
@@ -85,10 +85,10 @@ test('a seal of a different contract does not witness this one, and bad input is
   const { h } = build(clock);
   const other = structuredClone(versionsOf(amendmentDemo).slice(0, 1));
   other[0].contract.target = { value: 99 };
-  await h.sealPromise({ subject: { id: 'RET-1' }, versions: other });
+  await h.sealPromise({ subject: { id: 'RET-1' }, versions: other }, { accountId: 'u1' });
   clock.t = '2026-07-10T12:00:00Z';
   await h.saveReceipt(input());
   assert.equal((await h.getReceiptHistory({ subjectId: 'RET-1' })).witness.versions[0].sealed, false);
-  assert.equal((await h.sealPromise({ subject: { id: '../x' }, versions: other })).error.code, 'SEAL_INVALID');
-  assert.equal((await h.sealPromise({ subject: { id: 'RET-1' }, versions: [{ contract: { direction: 'up' } }] })).error.code, 'CONTRACT_INVALID');
+  assert.equal((await h.sealPromise({ subject: { id: '../x' }, versions: other }, { accountId: 'u1' })).error.code, 'SEAL_INVALID');
+  assert.equal((await h.sealPromise({ subject: { id: 'RET-1' }, versions: [{ contract: { direction: 'up' } }] }, { accountId: 'u1' })).error.code, 'CONTRACT_INVALID');
 });
