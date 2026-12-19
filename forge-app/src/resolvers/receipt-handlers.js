@@ -7,6 +7,7 @@ import { MAX_SOURCES, sourceIdentity } from '../source-limit.js';
  * Each saved version also keeps a proof package, chained to the previous version's proof digest.
  */
 import { checkAccess } from './access.js';
+import { issueCursor, readCursor } from '../list-cursor.js';
 import { summarizeReceipt } from '../rovo/actions.js';
 import { checkClaimAgainstStore } from '../claim-check.js';
 import { investigateAgainstStore } from '../investigation.js';
@@ -26,7 +27,7 @@ const distinctSources = (extra, known = []) => {
   return out;
 };
 
-export function createReceiptHandlers({ preview, store, canViewIssues, findChildren, hypothesize = null, seals = null, now = () => new Date() }) {
+export function createReceiptHandlers({ preview, store, canViewIssues, findChildren, hypothesize = null, seals = null, now = () => new Date(), listBudgetMs = 15000, kv = null }) {
   const subjectOf = (id) => ({ type: 'contract', id: typeof id === 'string' ? id.trim() : id });
 
   return {
@@ -94,12 +95,16 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
      * Every saved receipt this person may see, newest first, as one summary each (latest version, re-verified).
      * Contracts whose linked Jira work the reader cannot see are left out entirely: not counted, not named.
      */
-    async listSavedReceipts({ offset = 0 } = {}) {
+    async listSavedReceipts({ cursor = null } = {}, ctx = {}) {
       const list = await store.listSubjects({ type: 'contract' });
       if (!list.ok) return list;
       const receipts = [];
-      const from = Number.isInteger(offset) && offset > 0 ? offset : 0;
-      for (const s of list.subjects.slice(from, from + 30)) {
+      const from = await readCursor(kv, cursor, { kind: 'saved', by: ctx.accountId });
+      const started = Date.now();
+      let reached = from;
+      for (const s of list.subjects.slice(from)) {
+        if (reached > from && Date.now() - started > listBudgetMs) break;
+        reached += 1;
         const h = await store.history({ type: 'contract', id: s.id });
         if (!h.ok || h.receipts.length === 0) continue;
         if (!(await checkAccess(canViewIssues, h.linked, h.sources)).ok) continue;
@@ -114,9 +119,10 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
           ),
         });
       }
-      const next = from + 30 < list.subjects.length ? from + 30 : null;
-      // No count of saved receipts is returned: it would include receipts this reader cannot see.
-      return { ok: true, receipts, nextOffset: next, truncated: list.truncated || next !== null };
+      const more = reached < list.subjects.length;
+      // No count and no storage position is returned: either would say something about receipts this reader cannot see.
+      const next = more ? await issueCursor(kv, { kind: 'saved', by: ctx.accountId, offset: reached }) : null;
+      return { ok: true, receipts, next, truncated: list.truncated || more };
     },
 
     async getReceiptHistory({ subjectId } = {}) {

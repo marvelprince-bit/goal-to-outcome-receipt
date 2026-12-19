@@ -171,7 +171,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
     },
 
     /** Reads every key, shows each one, and computes delivery only when ALL issues were read cleanly. */
-    async getDeliveryEvidence({ keys, contractDate, asOf } = {}) {
+    async getDeliveryEvidence({ keys, contractDate, asOf, ruleLevel } = {}) {
       const k = validateKeys(keys);
       if (!k.ok) return k;
       const results = await readAll(fetchIssueRaw, k.keys);
@@ -185,7 +185,8 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
         issues: evidence.issues,
         contractDate,
         asOf: asOf ?? now().toISOString().slice(0, 10),
-        ruleLevel: CURRENT_RULE_LEVEL,
+        // The monitor asks for a receipt's own rule, so its live fingerprint is comparable with the stored one.
+        ruleLevel: [0, 1, 1.5, 2, 3].includes(ruleLevel) ? ruleLevel : CURRENT_RULE_LEVEL,
         readOn: now().toISOString().slice(0, 10),
       });
       return { ok: true, issues, delivery, warnings: evidence.warnings };

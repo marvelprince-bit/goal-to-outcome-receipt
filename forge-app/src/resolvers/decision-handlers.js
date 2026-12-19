@@ -2,6 +2,7 @@
  * Decision center resolvers: investigation records, human decisions, approved task creation, the attention list.
  * Every read and write re-checks that the person can see all Jira work the contract links to.
  */
+import { issueCursor, readCursor } from '../list-cursor.js';
 import { checkAccess } from './access.js';
 import { loadLatestVerified } from '../claim-check.js';
 import { DECISION_STATUS } from '../decisions.js';
@@ -10,7 +11,7 @@ import { investigateReceipt } from '../../../src/engine/index.js';
 
 const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
 
-export function createDecisionHandlers({ store, decisions, kv, canViewIssues, jira, now = () => new Date() }) {
+export function createDecisionHandlers({ store, decisions, kv, canViewIssues, jira, now = () => new Date(), listBudgetMs = 15000 }) {
   const gated = async (contractId) => {
     const loaded = await loadLatestVerified({ store, canViewIssues, contractId });
     if (!loaded.ok) return loaded;
@@ -79,15 +80,18 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
     },
 
     /** Contracts this person can see whose newest recorded investigation still has actions nobody has decided on. */
-    async listNeedsAttention({ offset = 0 } = {}) {
+    async listNeedsAttention({ cursor = null } = {}, ctx = {}) {
       const list = await store.listSubjects({ type: 'contract' });
       if (!list.ok) return list;
       const items = [];
-      // Thirty receipts per request keep it inside one function's time. The reply says only whether more remain to be
-      // checked, never how many receipts exist: a count would reveal receipts this reader is not allowed to see.
-      const from = Number.isInteger(offset) && offset > 0 ? offset : 0;
-      const page = list.subjects.slice(from, from + 30);
-      for (const s of page) {
+      // As many receipts as fit in one request's time, so on most sites the whole list is checked at once. The reply
+      // never says how many receipts exist; a count would reveal receipts this reader is not allowed to see.
+      const from = await readCursor(kv, cursor, { kind: 'attention', by: ctx.accountId });
+      const started = Date.now();
+      let reached = from;
+      for (const s of list.subjects.slice(from)) {
+        if (reached > from && Date.now() - started > listBudgetMs) break;
+        reached += 1;
         const h = await store.history({ type: 'contract', id: s.id });
         if (!h.ok || h.receipts.length === 0) continue;
         // A history that does not check out is not a to-do list; it shows as failed on the Saved receipts list instead.
@@ -107,7 +111,9 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
         // The monitor's live reading of the linked work: has delivery changed since this receipt was saved?
         const drift = await decisions.getDrift(s.id);
         const deliveryChanged = drift?.changed === true && drift.version === latest;
-        if (undecided.length === 0 && !deliveryChanged) continue;
+        // What the monitor could not check, for this receipt only.
+        const unchecked = drift?.unchecked && drift.version === latest ? drift.unchecked : null;
+        if (undecided.length === 0 && !deliveryChanged && !unchecked) continue;
         items.push({
           contractId: s.id,
           version: latest,
@@ -118,10 +124,13 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
           shortfall: rec?.investigation.gap?.shortfall ?? null,
           deliveryChanged,
           drift: deliveryChanged ? { checkedAt: drift.checkedAt, stored: drift.stored, live: drift.live } : null,
+          unchecked,
         });
       }
-      const checkedTo = from + page.length;
-      return { ok: true, items, monitor: await decisions.getHeartbeat(), nextOffset: checkedTo < list.subjects.length ? checkedTo : null, partial: list.truncated === true };
+      // Only when the monitor last ran. Its run statistics cover every receipt on the site, so they are not returned.
+      const hb = await decisions.getHeartbeat();
+      const next = reached < list.subjects.length ? await issueCursor(kv, { kind: 'attention', by: ctx.accountId, offset: reached }) : null;
+      return { ok: true, items, monitor: hb ? { at: hb.at } : null, next, more: reached < list.subjects.length || list.truncated === true };
     },
   };
 }
