@@ -111,7 +111,14 @@ export function createDecisionStore(kv) {
         const existing = await listAll(kv, `dec:${contractId}:${digest}:${actionId}:`, 500);
         const seq = existing.length + 1;
         const entry = { schema: 'outcome-decision/1', contractId, digest, actionId, seq, status, by: by ?? null, at: nowIso, note: cleanNote };
-        if (await kv.setIfAbsent(keys.dec(contractId, digest, actionId, seq), entry)) return { ok: true, decision: entry };
+        if (await kv.setIfAbsent(keys.dec(contractId, digest, actionId, seq), entry)) {
+          // A task may have been reserved between the check above and this write. Then this decision came too late: take it back.
+          if (await kv.get(keys.task(contractId, digest, actionId))) {
+            try { await kv.delete(keys.dec(contractId, digest, actionId, seq)); } catch { /* best effort */ }
+            return fail('DECISION_LOCKED', 'A Jira task was already being created from this action, so its decision can no longer be changed.');
+          }
+          return { ok: true, decision: entry };
+        }
       }
       return fail('VERSION_CONFLICT', 'Other decisions kept landing first. Try again.');
     },

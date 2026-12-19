@@ -3,11 +3,16 @@
  * Never runs from the monitor or the agent. Creation is idempotent: a create-only marker is written before the
  * request, so a double click or a retry cannot make a second task.
  */
+import { createHash } from 'node:crypto';
 import { DECISION_STATUS, keys } from './decisions.js';
 
 const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
 const STALE_MS = 2 * 60 * 1000;
+const SETTLE_MS = 60 * 1000; // Jira's search index can lag a just-created issue; do not conclude 'not created' before this.
+
+/** A durable, unique identifier for one approved action. It is written into the task so an uncertain request can be reconciled. */
+export const actionLabel = (contractId, digest, actionId) => `gtor-${createHash('sha256').update(`${contractId}:${digest}:${actionId}`).digest('hex').slice(0, 16)}`;
 
 const CRITERIA = {
   'collect-data': ['The missing measurement periods are recorded.', 'A new receipt version is saved from the complete data.'],
@@ -43,7 +48,7 @@ export function buildTaskBody({ record, action, decision, projectKey, issueType 
       ),
     ],
   };
-  return { fields: { project: { key: projectKey }, issuetype: { name: issueType }, summary, description, labels: ['outcome-receipt'] } };
+  return { fields: { project: { key: projectKey }, issuetype: { name: issueType }, summary, description, labels: ['outcome-receipt', actionLabel(record.contractId, record.digest, action.id)] } };
 }
 
 export function projectKeyOf(issueKeys) {
@@ -68,10 +73,35 @@ export async function createApprovedTask({ decisions, kv, jira, contractId, dige
     const existing = await kv.get(key);
     if (existing?.state === 'created') return { ok: true, alreadyCreated: true, task: existing };
     if (existing?.state === 'creating' && nowMs - (existing.atMs ?? 0) < STALE_MS) return fail('IN_PROGRESS', 'This task is already being created.');
-    return fail('UNCERTAIN', 'An earlier attempt may or may not have created this task. Search the project for the label outcome-receipt before trying again, so the work is not duplicated.');
+    // Reconcile before any retry: the task carries a label unique to this action, so Jira can say whether it exists.
+    const label = actionLabel(contractId, digest, actionId);
+    if (typeof jira.findByLabel === 'function' && nowMs - (existing?.atMs ?? 0) >= SETTLE_MS) {
+      let found;
+      try { found = await jira.findByLabel(projectKey, label); } catch { found = undefined; }
+      if (Array.isArray(found) && found.length > 0) {
+        const task = { state: 'created', issueKey: found[0].key, issueId: found[0].id, by: existing?.by ?? by ?? null, at: existing?.at ?? nowIso, projectKey, reconciled: true };
+        await kv.set(key, task);
+        return { ok: true, alreadyCreated: true, task };
+      }
+      if (Array.isArray(found)) {
+        // Jira answered and has no task with this label: the earlier request did not land. Take the marker over and create.
+        await kv.set(key, marker);
+        return createWithMarker();
+      }
+    }
+    return fail('UNCERTAIN', 'An earlier attempt may or may not have created this task, and Jira could not be searched to find out. Search the project for the label ' + label + ' before trying again, so the work is not duplicated.');
   }
+  return createWithMarker();
+
+  async function createWithMarker() {
 
   const release = async () => { try { await kv.delete(key); } catch { /* best effort */ } };
+  // The marker now locks the decision. Read it once more: a rejection that landed between the first read and the marker wins.
+  const again = (await decisions.decisionsFor(contractId, digest)).actions[actionId];
+  if (again?.current?.status !== DECISION_STATUS.APPROVED) {
+    await release();
+    return fail('NOT_APPROVED', 'The decision changed while the task was being prepared, so no task was created.');
+  }
   let issueType = 'Task';
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let res;
@@ -93,6 +123,11 @@ export async function createApprovedTask({ decisions, kv, jira, contractId, dige
       const pick = types.find((t) => !t.subtask && t.name === 'Task') ?? types.find((t) => !t.subtask);
       if (pick && pick.name !== issueType) { issueType = pick.name; continue; }
     }
+    // Only an answer that says "not processed" frees the marker. A server error or timeout may have committed the task, so the
+    // marker stays and the next attempt first searches Jira for this action's unique label.
+    if (![400, 401, 403, 404, 409, 422, 429].includes(res.status)) {
+      return fail('UNCERTAIN', `Jira answered ${res.status}, which does not say whether the task was created. Do not retry blindly: the next attempt first searches Jira for this action's label, so nothing is duplicated.`);
+    }
     await release();
     if (res.status === 401 || res.status === 403) return fail('NOT_PERMITTED', 'You do not have permission to create issues in that project, or the app has not been granted the permission yet.');
     if (res.status === 400) return fail('JIRA_REJECTED', 'Jira rejected the task. The project may require fields this app cannot fill.', { detail: text.slice(0, 300) });
@@ -100,4 +135,5 @@ export async function createApprovedTask({ decisions, kv, jira, contractId, dige
   }
   await release();
   return fail('JIRA_REJECTED', 'Jira rejected the task.');
+  }
 }

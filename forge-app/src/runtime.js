@@ -85,6 +85,14 @@ export const jiraWrite = {
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+  // Reconciliation after an uncertain create: ask Jira, as the same person, whether a task with this action's label exists.
+  findByLabel: async (projectKey, label) => {
+    const jql = `project = "${projectKey}" AND labels = "${label}"`;
+    const r = await api.asUser().requestJira(route`/rest/api/3/search/jql?jql=${jql}&fields=summary&maxResults=2`, { headers: { Accept: 'application/json' } });
+    if (r.status !== 200) throw new Error(`search ${r.status}`);
+    const j = await r.json();
+    return (j.issues ?? []).map((i) => ({ key: i.key, id: i.id }));
+  },
   getIssueTypes: async (projectKey) => {
     const r = await api.asUser().requestJira(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes`, { headers: { Accept: 'application/json' } });
     if (r.status !== 200) return [];

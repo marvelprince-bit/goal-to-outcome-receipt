@@ -8,9 +8,10 @@
  * show (named dates, people and business events that are not in the evidence).
  */
 const NUM = /-?\d+(?:\.\d+)?/g;
+import { unknownWords } from './hypothesis-vocabulary.js';
 const MONTHS = /\b(january|february|march|april|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b/gi;
 // Business events the evidence never contains. Naming one in a statement asserts something that was not shown.
-const EVENTS = /\b(launch(es|ed)?|campaigns?|outages?|incidents?|releases?|released|migrations?|holidays?|seasonal(ity)?|pricing|price (change|rise|cut)s?|competitors?|reorg(anisation|anization)?s?|layoffs?|promotions?|marketing|hiring|staffing|regulations?|weather|strikes?|mergers?|acquisitions?|discounts?|rollouts?|onboarding|churn|customers? (left|joined)|new feature)\b/i;
+const EVENTS = /\b(launch(es|ed)?|campaigns?|outages?|incidents?|releases?|released|migrations?|holidays?|seasonal(ity)?|seasons?|quarters?|mid-quarter|pricing|prices?|price (change|rise|cut|increase)s?|competitors?|competition|market|economy|recession|reorg(anisation|anization)?s?|layoffs?|promotions?|marketing|hiring|staffing|staff|turnover|attrition|morale|training|executives?|leadership|management|priorit(y|ies)|budgets?|satisfaction|nps|quality|bugs?|defects?|billing|payments?|refunds?|complaints?|tickets?|incentives?|commissions?|vendors?|suppliers?|fraud|regulations?|weather|strikes?|mergers?|acquisitions?|discounts?|rollouts?|onboarding|churn(ed)?|customers? (left|joined)|new feature)\b/gi;
 const near = (a, b) => Math.abs(a - b) < 0.005;
 const r2 = (x) => Math.round(x * 100) / 100;
 
@@ -104,10 +105,14 @@ export function groundingProblem(h, inv, keptAngles = []) {
   // 2. Specifics the evidence does not contain.
   for (const m of text.matchAll(/\b(19|20)\d{2}\b/g)) if (!evidence.includes(m[0])) return 'names a date that is not in the evidence';
   for (const m of text.matchAll(MONTHS)) if (!evidence.includes(m[0].toLowerCase())) return 'names a date that is not in the evidence';
-  if (EVENTS.test(statement) && !evidence.includes(statement.match(EVENTS)[0].toLowerCase())) return 'asserts a business event that is not in the evidence';
+  for (const m of text.matchAll(EVENTS)) if (!evidence.includes(m[0].toLowerCase())) return `asserts a business event or subject that is not in the evidence ("${m[0]}")`;
   for (const m of statement.matchAll(/(?<=[a-z,] )([A-Z][a-z]{3,})\b/g)) {
     if (!/^(Jira|Confluence|Atlassian|Forge|Rovo)$/.test(m[1]) && !evidence.includes(m[1].toLowerCase())) return 'names something that is not in the evidence';
   }
+
+  // 2b. Closed vocabulary: any word the evidence and the plain analysis vocabulary do not contain is a subject the receipt says nothing about.
+  const stray = unknownWords(`${statement} ${testToRun} ${evidenceNeeded}`, `${evidence} ${JSON.stringify(angleCatalog(inv))}`);
+  if (stray.length) return `mentions ${stray.slice(0, 4).map((w) => `"${w}"`).join(', ')}, which the evidence does not; use only what the findings state`;
 
   // 3. Declared figures: each role must exist and carry exactly the evidence value, sign included.
   const table = figureTable(inv);
