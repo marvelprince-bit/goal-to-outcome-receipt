@@ -147,7 +147,7 @@ modules:
       name: Investigate outcome gap
       function: investigateGap
       actionVerb: GET
-      description: Investigates why a saved receipt missed or weakly met its target. It returns verified facts, evidence gaps, recovery arithmetic and review actions pending approval. Proposes no cause. Reads only.
+      description: Investigates why a saved receipt missed or weakly met its target. It returns verified facts, evidence gaps, recovery arithmetic and review actions with their current human decision. Proposes no cause. Reads only.
       inputs:
         contractId:
           title: Contract id
