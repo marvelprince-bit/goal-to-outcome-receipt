@@ -101,8 +101,9 @@ export function computeOutcome({ contract, series, asOf }) {
     .filter((p) => p.t !== null && Number.isFinite(p.value))
     .sort((a, b) => a.t - b.t);
 
-  const basePts = pts.filter((p) => p.t >= bs && p.t <= be);
-  const obsPts = pts.filter((p) => p.t >= os && p.t <= oe);
+  // Nothing measured after the as-of date can be known at the as-of date, so it is never counted.
+  const basePts = pts.filter((p) => p.t >= bs && p.t <= be && p.t <= asOfMs);
+  const obsPts = pts.filter((p) => p.t >= os && p.t <= oe && p.t <= asOfMs);
 
   const steps = [];
   const reasons = [];

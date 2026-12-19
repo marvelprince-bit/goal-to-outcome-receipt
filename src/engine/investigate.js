@@ -63,13 +63,17 @@ export function investigateReceipt({ receipt, receiptVerified }) {
       moved,
       required,
       shortfallAgainstOriginal: Math.max(shortfall, 0),
-      shortfallAgainstCurrent: currentMean === null ? null : Math.max(r2(sign * (currentTarget - currentMean)), 0),
+      // Each promise is calculated with its own direction: an amendment can turn an increase into a decrease.
+      shortfallAgainstCurrent: currentMean === null ? null : Math.max(r2((((views.current.outcome?.direction ?? dir) === 'decrease') ? -1 : 1) * (currentTarget - currentMean)), 0),
       shareOfRequiredMovement: required > 0 ? r2((moved / required) * 100) : null,
     };
+    const preliminary = oo.status === 'insufficient_evidence';
     add(
       'measure',
-      FINDING_KIND.FACT,
-      moved > 0 ? 'The measure moved in the intended direction' : 'The measure did not move in the intended direction',
+      preliminary ? FINDING_KIND.CAUTION : FINDING_KIND.FACT,
+      preliminary
+        ? 'Preliminary movement, not a verified result'
+        : moved > 0 ? 'The measure moved in the intended direction' : 'The measure did not move in the intended direction',
       `It went from ${gap.baseline} to ${gap.observed} (a change of ${moved}). The original target was ${gap.originalTarget}, so the remaining gap to it is ${gap.shortfallAgainstOriginal}.`,
     );
     if (amended) {
@@ -121,7 +125,9 @@ export function investigateReceipt({ receipt, receiptVerified }) {
     const rtarget = rv.v.target;
     const e = num(robs.expected);
     const p = num(robs.points);
-    if (rmean !== null && rtarget !== null && e !== null && p !== null && robs.periodsCovered === p && p < e && p > 0) {
+    const windowEnd = receipt.contract?.observation?.end;
+    const windowOpen = typeof windowEnd === 'string' && typeof ro.asOf === 'string' ? ro.asOf < windowEnd : true;
+    if (windowOpen && rmean !== null && rtarget !== null && e !== null && p !== null && robs.periodsCovered === p && p < e && p > 0) {
       const required = (rtarget * e - rmean * p) / (e - p);
       recovery = {
         kind: 'remaining_periods',
@@ -136,7 +142,7 @@ export function investigateReceipt({ receipt, receiptVerified }) {
         kind: 'next_window',
         basis: rv.word,
         requiredAverage: r2(rtarget),
-        explanation: `The observation window is complete. A new window would need to average ${sign < 0 ? 'at most' : 'at least'} ${r2(rtarget)} to meet the ${rv.word} target, ${Math.max(r2(sign * (rtarget - rmean)), 0)} ${sign < 0 ? 'below' : 'above'} the last result.`,
+        explanation: `The observation window is complete. A new window would need to average ${sign < 0 ? 'at most' : 'at least'} ${r2(rtarget)} to meet the ${rv.word} target, ${Math.max(r2(sign * (rtarget - rmean)), 0)} ${sign < 0 ? 'below' : 'above'} the last result.${(num(robs.periodsCovered) ?? 0) < (e ?? 0) ? ' Periods in the closed window that have no data can be filled only from existing historical records, not by waiting.' : ''}`,
       };
     }
   }

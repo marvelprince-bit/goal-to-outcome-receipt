@@ -79,6 +79,12 @@ function judgeImproved(receipt, basis = TARGET_BASIS.ORIGINAL) {
   if (base === null || mean === null || (dir !== 'increase' && dir !== 'decrease')) {
     return { verdict: V.UNKNOWN, evidence: 'There is not enough measurement data to say whether the measure moved.' };
   }
+  // Movement of a sample is not a verified improvement while the outcome itself is judged insufficient (for example one of
+  // three required periods has data). Say what was seen, and that it is not enough to verify.
+  if (o.status === 'insufficient_evidence') {
+    const why = Array.isArray(o.reasons) && o.reasons.length ? ` ${o.reasons[0]}` : '';
+    return { verdict: V.UNKNOWN, evidence: `The sampled value is ${show(mean)} against a baseline of ${show(base)}, but the evidence is insufficient to establish the outcome.${why}`.trim() };
+  }
   const moved = dir === 'increase' ? mean - base : base - mean;
   const trend = o.preexistingTrend?.flagged === true ? ' A trend that began before the work was flagged, so this movement may not be new.' : '';
   const move = `from ${show(base)} to ${show(mean)}`;
