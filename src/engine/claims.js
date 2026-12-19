@@ -128,9 +128,11 @@ function supportedStatement(receipt, rows) {
   const parts = [];
   const by = Object.fromEntries(rows.map((r) => [r.claim, r]));
   const d = receipt.delivery ?? {};
-  if (by.workCompleted.verdict !== V.UNKNOWN) {
-    parts.push(by.workCompleted.verdict === V.VERIFIED ? `The linked work was completed (${d.done} of ${d.total} issues done).` : `The linked work was not fully completed (${d.done} of ${d.total} issues done).`);
-  }
+  // Judged afresh, not taken from the rows: a claim the person did not make shows as "not claimed" there, which says
+  // nothing about the work itself.
+  const del = judgeDelivery(receipt);
+  if (del.verdict === V.VERIFIED) parts.push(`The linked work was completed (${d.done} of ${d.total} issues done).`);
+  else if (del.verdict === V.CONTRADICTED) parts.push(`The linked work was not fully completed (${d.done} of ${d.total} issues done).`);
   const imp = judgeImproved(receipt, TARGET_BASIS.ORIGINAL);
   if (imp.verdict !== V.UNKNOWN) parts.push(imp.verdict === V.VERIFIED ? `The measure moved ${imp.move}, in the intended direction.` : `The measure went ${imp.move}, not in the intended direction.`);
   const tgt = judgeTarget(receipt, TARGET_BASIS.ORIGINAL);

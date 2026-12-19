@@ -2,7 +2,7 @@ export { ContractError } from './errors.js';
 export { CADENCES, expectedPoints, parseISODate, toISODate, daysBetween } from './dates.js';
 export { parseSeriesCsv } from './csv.js';
 export { OUTCOME_STATUS, computeOutcome, validateOutcomeContract } from './outcome.js';
-export { CURRENT_RULE, CURRENT_RULE_LEVEL, DELIVERY_RULE_AS_OF, DELIVERY_STATUS, RULES, computeDelivery, ruleLevelOf } from './delivery.js';
+export { CURRENT_RULE, CURRENT_RULE_LEVEL, DELIVERY_RULE_AS_OF, DELIVERY_STATUS, RULES, RULE_READINGS, computeDelivery, readingsOf, ruleLevelOf } from './delivery.js';
 export { ATTRIBUTION_NOTE, buildHeadline, buildReceiptCore, canonicalJson, nextReceiptVersion } from './receipt.js';
 export { ENGINE_ID, PRIOR_ENGINE_IDS, PROMISE_KIND, buildAmendedReceiptCore, diffContracts, evaluateCommitments, summarizeCommitments, verifyAmendedReceipt } from './amendments.js';
 export { CLAIM_KEYS, CLAIM_OVERALL, CLAIM_VERDICT, CAUSATION_NOTE, TARGET_BASIS, evaluateClaim, normalizeClaim } from './claims.js';
