@@ -1,3 +1,4 @@
+import { MAX_SOURCES, sourceIdentity } from '../source-limit.js';
 /**
  * Resolver handlers for saving and reading receipts.
  *
@@ -11,6 +12,19 @@ import { checkClaimAgainstStore } from '../claim-check.js';
 import { investigateAgainstStore } from '../investigation.js';
 
 const fail = (code, message, extra = {}) => ({ ok: false, error: { code, message, ...extra } });
+
+const distinctSources = (extra, known = []) => {
+  const seen = new Set((known ?? []).filter((s) => s && s.jql).map(sourceIdentity));
+  const out = [];
+  for (const s of extra.reverse()) {
+    if (!s || typeof s !== 'object' || !s.jql) continue;
+    const id = sourceIdentity(s);
+    if (seen.has(id) || seen.size >= MAX_SOURCES) continue;
+    seen.add(id);
+    out.push(s);
+  }
+  return out;
+};
 
 export function createReceiptHandlers({ preview, store, canViewIssues, findChildren, hypothesize = null, seals = null, now = () => new Date() }) {
   const subjectOf = (id) => ({ type: 'contract', id: typeof id === 'string' ? id.trim() : id });
@@ -91,7 +105,8 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
       if (typeof subjectId !== 'string' || subjectId.trim() === '') return fail('SUBJECT_MISSING', 'Enter the contract id to look up.');
       const h = await store.history(subjectOf(subjectId));
       if (!h.ok || h.receipts.length === 0) return h;
-      const gate = await checkAccess(canViewIssues, h.linked, h.sources);
+      // The acquisition log names other origins of the same numbers. The reader must be able to see those too.
+      const gate = await checkAccess(canViewIssues, h.linked, [...(h.sources ?? []), ...distinctSources((h.acquisitions ?? []).map((x) => x.source), h.sources)]);
       if (!gate.ok) return gate;
       if (!seals) return h;
       const witness = await seals.witness({ receipt: h.receipts[h.receipts.length - 1], firstSavedAt: h.receipts[0]?.createdAt });
