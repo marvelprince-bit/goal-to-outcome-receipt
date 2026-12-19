@@ -20,7 +20,7 @@ Built for Atlassian Codegeist 2026.
 | **Changed promises** | If the target is changed after the fact, the receipt reports the result against both the current and the original promise. Lowering the bar cannot hide a miss. |
 | **Issue panel** | "Outcome receipts" on any Jira issue, including receipts for an epic's child work, plus the Atlassian goal the work contributes to (Teamwork Graph). |
 | **Claim Gate** | Tick what a success statement says (work delivered, measure improved, target achieved, work caused the result). Each part is judged against the latest saved receipt: verified, contradicted or unknown. Cause is always unknown. It also shows the statement the evidence does support. No language model is involved. |
-| **Gap investigation** | After a missed or weak outcome: the verified facts, the evidence gaps and cautions, the arithmetic of what recovery would take, and review actions that all stay "Pending approval". It never proposes a cause and changes nothing. No language model is involved. |
+| **Gap investigation** | After a missed or weak outcome: the verified facts, the evidence gaps and cautions, the arithmetic of what recovery would take, and review actions that stay proposals for a person to decide. Each shows its current decision (pending, approved, rejected, needs more) and the Jira task if one was created, in the app, in Rovo and over MCP. It never proposes a cause and changes nothing. The facts, arithmetic and actions are computed without a language model. |
 | **AI hypotheses** | Optional. After a gap investigation, an Atlassian hosted model proposes up to three hypotheses to test. Each must name one angle the evidence offers and cite its finding, declare every figure it uses with its role (checked against the evidence, signs included), take an angle no other hypothesis took, and may not state or suggest a cause. It is shown as untested. Anything that fails is dropped and the model gets one chance to replace it. |
 | **Decision center** | Each proposed action can be approved, rejected or sent back for more investigation by a person. Every decision is kept (who, when, note) and none can be edited. Decisions attach to one investigation digest, so changed evidence never inherits an old approval. |
 | **Approved Jira task** | After approval, one click creates one Jira task as you, labelled `outcome-receipt`, with acceptance criteria and a link back to the investigation digest. It is created once even on repeated clicks, never by the agent or the monitor. Needs the `write:jira-work` scope. |
@@ -79,7 +79,7 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 
 ## Tests
 
-425 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
+519 tests (`npm test`): the engine, the resolvers against Jira responses in the REST v3 shape, storage under crashes and concurrent saves, permission checks, the Rovo actions, and receipts saved by earlier app versions (fixtures written by the real older code). A local UI harness in `tools/ui-harness` drives the built interface in a browser. `npm run eval` runs a reproducible evaluation (claim cases, determinism, tamper, and an adversarial corpus for the hypothesis fence). Its results, including what it cannot judge, are in `docs/EVALUATION.md`.
 
 ## Not built, and not claimed
 
@@ -89,6 +89,7 @@ Open it from Jira's Apps menu. To see the panel on an issue, add "Outcome receip
 - Demo numbers in `demo/` are invented for the demonstration.
 - One contract can hold at most 20 versions counted from Jira queries, because each is re-checked as the reader when the history is opened. The 21st is refused with a clear message.
 - Approval and as-of dates in the future are refused.
+- Delivery is judged as of the assessment date. A done issue with no resolution date in Jira is dated from its status history (the day it last moved into its current status) and the receipt says so. If the history cannot be read in full, the issue stays undated, is disclosed, and the Claim Gate answers unknown for completion. Receipts made under older rules keep replaying under them; a calculation change always gets a new rule (see `src/engine/delivery.js`).
 
 ## Repository layout
 
