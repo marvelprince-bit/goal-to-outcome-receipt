@@ -36,6 +36,7 @@ export function computeDelivery({ issues, contractDate, asOf, asOfRule = false, 
   const createdAfterAsOf = [];
   const asOfIssues = [];
   let doneAfterAsOf = 0;
+  let doneUndated = 0;
   for (const issue of issues) {
     // Receipts made before this rule existed counted Jira's status at the time of saving. They keep that rule.
     if (!asOfRule) { asOfIssues.push(issue); continue; }
@@ -48,6 +49,8 @@ export function computeDelivery({ issues, contractDate, asOf, asOfRule = false, 
       asOfIssues.push({ ...rest, statusCategory: 'indeterminate' });
       continue;
     }
+    // Done, but Jira gives no resolution date: when it was finished cannot be checked, so it is counted as done and said so.
+    if (issue.statusCategory === 'done' && resolved === null) doneUndated += 1;
     asOfIssues.push(issue);
   }
 
@@ -102,6 +105,7 @@ export function computeDelivery({ issues, contractDate, asOf, asOfRule = false, 
     // Present only when it applies, so receipts where nothing changed keep exactly the fields they always had.
     ...(doneAfterAsOf > 0 ? { doneAfterAsOf } : {}),
     ...(createdAfterAsOf.length > 0 ? { createdAfterAsOf: createdAfterAsOf.length } : {}),
+    ...(doneUndated > 0 ? { doneWithoutResolutionDate: doneUndated } : {}),
     steps: [
       {
         label: 'Delivery',

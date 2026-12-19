@@ -136,6 +136,15 @@ export function computeOutcome({ contract, series, asOf, asOfRule = false }) {
   } else {
     reasons.push('There is no baseline value and no data inside the baseline window.');
   }
+  // The missing-data limit applies to the baseline too: a baseline with half its periods empty is not a trustworthy
+  // starting point. Applies to receipts made under the as-of rule; earlier receipts keep the rule they were made with.
+  const baseExpected = expectedPoints(cadence, bs, be);
+  if (asOfRule && baselineSource === 'series' && baseExpected > 0) {
+    const baseMissing = Math.max(0, 1 - basePeriods / baseExpected);
+    if (baseMissing > maxMissing + EPS) {
+      reasons.push(`${baseExpected - basePeriods} of ${baseExpected} expected baseline ${cadenceUnit(cadence, baseExpected)} have no data (${fmt(baseMissing * 100)}%); the limit is ${fmt(maxMissing * 100)}%.`);
+    }
+  }
 
   // Values so large that a sum overflows would give an infinite mean and a false verdict. Refuse them instead.
   if ((baselineValue !== null && !Number.isFinite(baselineValue)) || pts.some((p) => Math.abs(p.value) > 1e15)) {
@@ -253,7 +262,7 @@ export function computeOutcome({ contract, series, asOf, asOfRule = false }) {
     cadence,
     asOf,
     target,
-    baseline: { value: baselineValue, source: baselineSource, points: basePts.length, periodsCovered: basePeriods },
+    baseline: { value: baselineValue, source: baselineSource, points: basePts.length, periodsCovered: basePeriods, ...(asOfRule ? { expected: baseExpected } : {}) },
     observation: {
       mean: observedMean,
       last: lastObserved,
