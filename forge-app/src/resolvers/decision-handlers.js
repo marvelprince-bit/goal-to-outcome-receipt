@@ -79,11 +79,15 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
     },
 
     /** Contracts this person can see whose newest recorded investigation still has actions nobody has decided on. */
-    async listNeedsAttention() {
+    async listNeedsAttention({ offset = 0 } = {}) {
       const list = await store.listSubjects({ type: 'contract' });
       if (!list.ok) return list;
       const items = [];
-      for (const s of list.subjects.slice(0, 30)) {
+      // Thirty receipts per request keep it inside one function's time. The reply says how many were checked and how
+      // many exist, so a receipt past the first page is never silently left off the to-do list.
+      const from = Number.isInteger(offset) && offset > 0 ? offset : 0;
+      const page = list.subjects.slice(from, from + 30);
+      for (const s of page) {
         const h = await store.history({ type: 'contract', id: s.id });
         if (!h.ok || h.receipts.length === 0) continue;
         // A history that does not check out is not a to-do list; it shows as failed on the Saved receipts list instead.
@@ -116,7 +120,8 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
           drift: deliveryChanged ? { checkedAt: drift.checkedAt, stored: drift.stored, live: drift.live } : null,
         });
       }
-      return { ok: true, items, monitor: await decisions.getHeartbeat() };
+      const checkedTo = from + page.length;
+      return { ok: true, items, monitor: await decisions.getHeartbeat(), checked: checkedTo, total: list.subjects.length, nextOffset: checkedTo < list.subjects.length ? checkedTo : null, partial: list.truncated === true };
     },
   };
 }

@@ -94,11 +94,12 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
      * Every saved receipt this person may see, newest first, as one summary each (latest version, re-verified).
      * Contracts whose linked Jira work the reader cannot see are left out entirely: not counted, not named.
      */
-    async listSavedReceipts() {
+    async listSavedReceipts({ offset = 0 } = {}) {
       const list = await store.listSubjects({ type: 'contract' });
       if (!list.ok) return list;
       const receipts = [];
-      for (const s of list.subjects.slice(0, 30)) {
+      const from = Number.isInteger(offset) && offset > 0 ? offset : 0;
+      for (const s of list.subjects.slice(from, from + 30)) {
         const h = await store.history({ type: 'contract', id: s.id });
         if (!h.ok || h.receipts.length === 0) continue;
         if (!(await checkAccess(canViewIssues, h.linked, h.sources)).ok) continue;
@@ -113,7 +114,8 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
           ),
         });
       }
-      return { ok: true, receipts, truncated: list.truncated || list.subjects.length > 30 };
+      const next = from + 30 < list.subjects.length ? from + 30 : null;
+      return { ok: true, receipts, offset: from, nextOffset: next, total: list.subjects.length, truncated: list.truncated || next !== null };
     },
 
     async getReceiptHistory({ subjectId } = {}) {
@@ -121,11 +123,17 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
       const h = await store.history(subjectOf(subjectId));
       if (!h.ok || h.receipts.length === 0) return h;
       // The acquisition log names other origins of the same numbers. The reader must be able to see those too.
-      const gate = await checkAccess(canViewIssues, h.linked, [...(h.sources ?? []), ...distinctSources((h.acquisitions ?? []).map((x) => x.source), h.sources)]);
+      const extra = distinctSources([...(h.acquisitions ?? [])].map((x) => x.source), h.sources);
+      const gate = await checkAccess(canViewIssues, h.linked, [...(h.sources ?? []), ...extra]);
       if (!gate.ok) return gate;
-      if (!seals) return h;
+      // Only log entries whose origin was just checked against this reader are returned. The check covers at most
+      // MAX_SOURCES distinct origins; an entry beyond that is withheld, never shown unchecked. Only the count is said.
+      const checked = new Set([...(h.sources ?? []), ...extra].filter((s) => s && s.jql).map(sourceIdentity));
+      const visible = (h.acquisitions ?? []).filter((a) => !a.source?.jql || checked.has(sourceIdentity(a.source)));
+      const out = { ...h, acquisitions: visible, acquisitionsWithheld: (h.acquisitions ?? []).length - visible.length };
+      if (!seals) return out;
       const witness = await seals.witness({ receipt: h.receipts[h.receipts.length - 1], firstSavedAt: h.receipts[0]?.createdAt });
-      return { ...h, witness: witness.ok ? witness : null };
+      return { ...out, witness: witness.ok ? witness : null };
     },
 
     /**
