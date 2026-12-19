@@ -14,7 +14,7 @@ describe('evidence acquisition log', () => {
   });
   it('the history handler checks the reader against the origins in the log too', () => {
     const h = readFileSync(new URL('../forge-app/src/resolvers/receipt-handlers.js', import.meta.url), 'utf8');
-    assert.match(h, /distinctSources\(\(h\.acquisitions/);
+    assert.match(h, /distinctSources\(\[\.\.\.\(h\.acquisitions/);
   });
 });
 
