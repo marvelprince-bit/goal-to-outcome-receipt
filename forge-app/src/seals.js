@@ -36,7 +36,6 @@ export function createSealStore(kv) {
       const out = [];
       const existingSeals = await listSeals(kv, contractId);
       const existingCount = existingSeals.length;
-      const mine = by ? existingSeals.filter((r) => (r?.value ?? r)?.sealedBy === by).length : 0;
       let added = 0;
       for (let i = 0; i < versions.length; i += 1) {
         const contract = versions[i]?.contract;
@@ -44,11 +43,17 @@ export function createSealStore(kv) {
         if (problems.length) return fail('CONTRACT_INVALID', `Version ${i + 1} cannot be sealed: ${problems.join(' ')}`);
         const hash = contractHash(contract);
         const record = { schema: SEAL_SCHEMA, contractId, hash, sealedAt: nowIso, sealedBy: by ?? null };
-        if (existingCount + added >= MAX_SEALS_PER_CONTRACT && (await kv.get(sealKey(contractId, hash))) === undefined) {
-          return fail('SEAL_LIMIT', 'This contract id already has the maximum number of seals.');
-        }
-        if (by && mine + added >= MAX_SEALS_PER_AUTHOR && (await kv.get(sealKey(contractId, hash))) === undefined) {
-          return fail('SEAL_LIMIT', `You have already sealed ${MAX_SEALS_PER_AUTHOR} versions of this contract id. Use a different id.`);
+        const already = await kv.get(sealKey(contractId, hash));
+        if (already === undefined) {
+          // The limits are enforced by claiming a numbered slot, create-only. Counting first and writing later let
+          // simultaneous requests all pass the count; a slot can be claimed by only one of them.
+          if (existingCount + added >= MAX_SEALS_PER_CONTRACT) return fail('SEAL_LIMIT', 'This contract id already has the maximum number of seals.');
+          if (by && !(await claimSlot(kv, `sealslot:${contractId}:a:${by}`, MAX_SEALS_PER_AUTHOR, hash))) {
+            return fail('SEAL_LIMIT', `You have already sealed ${MAX_SEALS_PER_AUTHOR} versions of this contract id. Use a different id.`);
+          }
+          if (!(await claimSlot(kv, `sealslot:${contractId}:t`, MAX_SEALS_PER_CONTRACT, hash))) {
+            return fail('SEAL_LIMIT', 'This contract id already has the maximum number of seals.');
+          }
         }
         const created = await kv.setIfAbsent(sealKey(contractId, hash), record);
         if (created) added += 1;
@@ -93,6 +98,14 @@ export function createSealStore(kv) {
       return { ok: true, versions, summary, note: 'A seal proves this app held that exact promise at that time. It does not prove who approved it or when.' };
     },
   };
+}
+
+/** Claims the first free numbered slot under prefix (1..max), create-only. False when every slot is taken. */
+async function claimSlot(kv, prefix, max, hash) {
+  for (let n = 1; n <= max; n += 1) {
+    if (await kv.setIfAbsent(`${prefix}:${n}`, { hash })) return true;
+  }
+  return false;
 }
 
 async function listSeals(kv, contractId) {

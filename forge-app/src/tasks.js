@@ -75,6 +75,13 @@ export async function createApprovedTask({ decisions, kv, jira, contractId, dige
     if (existing?.state === 'creating' && nowMs - (existing.atMs ?? 0) < STALE_MS) return fail('IN_PROGRESS', 'This task is already being created.');
     // Reconcile before any retry: the task carries a label unique to this action, so Jira can say whether it exists.
     const label = actionLabel(contractId, digest, actionId);
+    // Only one person may recover a given stale attempt. The lock is keyed on that attempt's own start time and is
+    // create-only, so two people retrying at once cannot both search, both find nothing and both create.
+    // The lock also carries a two-minute window, so a recovery that crashed while holding it is retried in the next window.
+    const windowNo = Math.floor((nowMs - (existing?.atMs ?? 0)) / STALE_MS);
+    if (!(await kv.setIfAbsent(`${key}:recover:${existing?.atMs ?? 0}:${windowNo}`, { by: by ?? null, at: nowIso }))) {
+      return fail('IN_PROGRESS', 'Someone else is already checking whether this task was created. Try again in a minute.');
+    }
     if (typeof jira.findByLabel === 'function' && nowMs - (existing?.atMs ?? 0) >= SETTLE_MS) {
       let found;
       try { found = await jira.findByLabel(projectKey, label); } catch { found = undefined; }
