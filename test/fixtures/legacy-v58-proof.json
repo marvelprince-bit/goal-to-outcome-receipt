@@ -1,0 +1,415 @@
+{
+  "schema": "outcome-receipt-proof/1",
+  "engine": "outcome-receipt-engine/0.5.0",
+  "inputs": {
+    "subject": {
+      "type": "contract",
+      "id": "DEMO-AMEND",
+      "name": "Demo: retention programme (amended target)"
+    },
+    "versions": [
+      {
+        "version": 1,
+        "approvedAt": "2026-03-31T10:00:00Z",
+        "contract": {
+          "direction": "increase",
+          "cadence": "monthly",
+          "baseline": {
+            "start": "2026-01-01",
+            "end": "2026-03-31"
+          },
+          "observation": {
+            "start": "2026-04-01",
+            "end": "2026-06-30"
+          },
+          "target": {
+            "value": 80
+          }
+        }
+      },
+      {
+        "version": 2,
+        "approvedAt": "2026-07-05T10:00:00Z",
+        "contract": {
+          "direction": "increase",
+          "cadence": "monthly",
+          "baseline": {
+            "start": "2026-01-01",
+            "end": "2026-03-31"
+          },
+          "observation": {
+            "start": "2026-04-01",
+            "end": "2026-06-30"
+          },
+          "target": {
+            "value": 70
+          }
+        }
+      }
+    ],
+    "dataset": {
+      "rows": [
+        {
+          "date": "2026-01-01",
+          "value": 64
+        },
+        {
+          "date": "2026-02-01",
+          "value": 65
+        },
+        {
+          "date": "2026-03-01",
+          "value": 66
+        },
+        {
+          "date": "2026-04-01",
+          "value": 71
+        },
+        {
+          "date": "2026-05-01",
+          "value": 72
+        },
+        {
+          "date": "2026-06-01",
+          "value": 73
+        },
+        {
+          "date": "2027-01-01",
+          "value": 99
+        }
+      ]
+    },
+    "issues": [
+      {
+        "key": "GTOR-51",
+        "statusCategory": "done",
+        "resolution": "Done",
+        "createdAt": "2026-01-10T09:00:00.000+0000"
+      },
+      {
+        "key": "GTOR-52",
+        "statusCategory": "done",
+        "resolution": "Done",
+        "createdAt": "2026-01-12T09:00:00.000+0000"
+      },
+      {
+        "key": "GTOR-53",
+        "statusCategory": "done",
+        "resolution": "Done",
+        "createdAt": "2026-02-02T09:00:00.000+0000"
+      },
+      {
+        "key": "GTOR-99",
+        "statusCategory": "new",
+        "createdAt": "2026-12-31T09:00:00.000+0000"
+      }
+    ],
+    "contractDate": "2026-03-31",
+    "asOf": "2026-07-10",
+    "dataRecordedAt": "2026-07-01T08:00:00Z",
+    "previousProofDigest": null
+  },
+  "receipt": {
+    "schema": "outcome-receipt/2",
+    "subject": {
+      "type": "contract",
+      "id": "DEMO-AMEND",
+      "name": "Demo: retention programme (amended target)"
+    },
+    "contract": {
+      "direction": "increase",
+      "cadence": "monthly",
+      "baseline": {
+        "start": "2026-01-01",
+        "end": "2026-03-31"
+      },
+      "observation": {
+        "start": "2026-04-01",
+        "end": "2026-06-30"
+      },
+      "target": {
+        "value": 70
+      }
+    },
+    "delivery": {
+      "status": "partial",
+      "total": 4,
+      "done": 3,
+      "open": 1,
+      "excluded": 0,
+      "addedAfterContract": 1,
+      "overdueOpen": 0,
+      "completionRatio": 0.75,
+      "evidence": {
+        "issueKeys": [
+          "GTOR-51",
+          "GTOR-52",
+          "GTOR-53",
+          "GTOR-99"
+        ],
+        "digest": "a077322ac52e745687865c89ed560e06f934d89a1a8c912c6b96232c567dea08"
+      },
+      "steps": [
+        {
+          "label": "Delivery",
+          "formula": "3 done of 4 counted work items (0 excluded as cancelled or duplicate)",
+          "result": "75%"
+        }
+      ]
+    },
+    "outcome": {
+      "status": "achieved",
+      "reasons": [],
+      "direction": "increase",
+      "cadence": "monthly",
+      "asOf": "2026-07-10",
+      "target": 70,
+      "baseline": {
+        "value": 65,
+        "source": "series",
+        "points": 3,
+        "periodsCovered": 3
+      },
+      "observation": {
+        "mean": 72,
+        "last": 73,
+        "points": 3,
+        "periodsCovered": 3,
+        "expected": 3,
+        "missingRatio": 0
+      },
+      "progress": 1.4,
+      "preexistingTrend": {
+        "slopePerDay": 0.0338691159586682,
+        "gapDays": 90,
+        "projectedChange": 3.048220436280138,
+        "observedChange": 7,
+        "shareOfObservedChange": 0.435460062325734,
+        "flagged": false
+      },
+      "steps": [
+        {
+          "label": "Baseline",
+          "formula": "mean of 3 points from 2026-01-01 to 2026-03-31",
+          "result": "65"
+        },
+        {
+          "label": "Observed",
+          "formula": "mean of 3 points from 2026-04-01 to 2026-06-30",
+          "result": "72"
+        },
+        {
+          "label": "Target",
+          "formula": "observed must be at least 70",
+          "result": "met"
+        },
+        {
+          "label": "Progress to target",
+          "formula": "(observed - baseline) / (target - baseline) = (72 - 65) / (70 - 65)",
+          "result": "1.4"
+        }
+      ]
+    },
+    "dataset": {
+      "hash": "4654a89d1fac0c6b4cc7c51fd3d4a3724f574dbb5238ef2dfd0faec60d8849a8",
+      "rowCount": 7
+    },
+    "verdict": {
+      "delivery": "partial",
+      "outcome": "achieved"
+    },
+    "headline": "Linked work is partly complete; the outcome is achieved against the current promise but not achieved against the original.",
+    "limitations": [
+      "Attribution not assessed. This receipt reports what was observed. It does not show that the linked work caused any change.",
+      "Small sample: the verdict rests on 3 observation data points.",
+      "Only 3 of 4 linked work items are done.",
+      "1 linked work items were added after the outcome contract date.",
+      "Version 2 was approved on 2026-07-05 and changed the target from 80 to 70.",
+      "Version 2 was approved after this system had recorded the measurement data.",
+      "Version 2 was approved after the original observation window closed.",
+      "On the same evidence the outcome is not achieved against the original promise (version 1) and achieved against the current promise (version 2). The amendment changed the verdict.",
+      "This receipt does not establish why the promise was amended. Amendments can be legitimate.",
+      "Approval times and the time the data was recorded are supplied as inputs. The digests show they were not changed afterwards. They do not prove the times are true."
+    ],
+    "attribution": "Attribution not assessed. This receipt reports what was observed. It does not show that the linked work caused any change.",
+    "generatedBy": "outcome-receipt-engine/0.5.0",
+    "commitments": {
+      "kind": "prospective_later_amended",
+      "originalPrecommitted": true,
+      "originalVersion": 1,
+      "currentVersion": 2,
+      "versions": [
+        {
+          "version": 1,
+          "approvedAt": "2026-03-31T10:00:00Z",
+          "contract": {
+            "direction": "increase",
+            "cadence": "monthly",
+            "baseline": {
+              "start": "2026-01-01",
+              "end": "2026-03-31"
+            },
+            "observation": {
+              "start": "2026-04-01",
+              "end": "2026-06-30"
+            },
+            "target": {
+              "value": 80
+            }
+          },
+          "outcome": {
+            "status": "not_achieved",
+            "reasons": [],
+            "direction": "increase",
+            "cadence": "monthly",
+            "target": 80,
+            "baseline": {
+              "value": 65,
+              "source": "series",
+              "points": 3,
+              "periodsCovered": 3
+            },
+            "observation": {
+              "mean": 72,
+              "last": 73,
+              "points": 3,
+              "periodsCovered": 3,
+              "expected": 3,
+              "missingRatio": 0
+            },
+            "progress": 0.4666666666666667,
+            "preexistingTrend": {
+              "slopePerDay": 0.0338691159586682,
+              "gapDays": 90,
+              "projectedChange": 3.048220436280138,
+              "observedChange": 7,
+              "shareOfObservedChange": 0.435460062325734,
+              "flagged": false
+            },
+            "steps": [
+              {
+                "label": "Baseline",
+                "formula": "mean of 3 points from 2026-01-01 to 2026-03-31",
+                "result": "65"
+              },
+              {
+                "label": "Observed",
+                "formula": "mean of 3 points from 2026-04-01 to 2026-06-30",
+                "result": "72"
+              },
+              {
+                "label": "Target",
+                "formula": "observed must be at least 80",
+                "result": "not met"
+              },
+              {
+                "label": "Progress to target",
+                "formula": "(observed - baseline) / (target - baseline) = (72 - 65) / (80 - 65)",
+                "result": "0.466667"
+              }
+            ]
+          }
+        },
+        {
+          "version": 2,
+          "approvedAt": "2026-07-05T10:00:00Z",
+          "contract": {
+            "direction": "increase",
+            "cadence": "monthly",
+            "baseline": {
+              "start": "2026-01-01",
+              "end": "2026-03-31"
+            },
+            "observation": {
+              "start": "2026-04-01",
+              "end": "2026-06-30"
+            },
+            "target": {
+              "value": 70
+            }
+          },
+          "outcome": {
+            "status": "achieved",
+            "reasons": [],
+            "direction": "increase",
+            "cadence": "monthly",
+            "target": 70,
+            "baseline": {
+              "value": 65,
+              "source": "series",
+              "points": 3,
+              "periodsCovered": 3
+            },
+            "observation": {
+              "mean": 72,
+              "last": 73,
+              "points": 3,
+              "periodsCovered": 3,
+              "expected": 3,
+              "missingRatio": 0
+            },
+            "progress": 1.4,
+            "preexistingTrend": {
+              "slopePerDay": 0.0338691159586682,
+              "gapDays": 90,
+              "projectedChange": 3.048220436280138,
+              "observedChange": 7,
+              "shareOfObservedChange": 0.435460062325734,
+              "flagged": false
+            },
+            "steps": [
+              {
+                "label": "Baseline",
+                "formula": "mean of 3 points from 2026-01-01 to 2026-03-31",
+                "result": "65"
+              },
+              {
+                "label": "Observed",
+                "formula": "mean of 3 points from 2026-04-01 to 2026-06-30",
+                "result": "72"
+              },
+              {
+                "label": "Target",
+                "formula": "observed must be at least 70",
+                "result": "met"
+              },
+              {
+                "label": "Progress to target",
+                "formula": "(observed - baseline) / (target - baseline) = (72 - 65) / (70 - 65)",
+                "result": "1.4"
+              }
+            ]
+          }
+        }
+      ],
+      "amendments": [
+        {
+          "from": 1,
+          "to": 2,
+          "approvedAt": "2026-07-05T10:00:00Z",
+          "changes": [
+            {
+              "path": "target.value",
+              "from": 80,
+              "to": 70
+            }
+          ],
+          "afterWindowOpened": true,
+          "afterWindowClosed": true,
+          "afterDataRecorded": true
+        }
+      ],
+      "drift": {
+        "differs": true,
+        "originalStatus": "not_achieved",
+        "currentStatus": "achieved"
+      }
+    },
+    "fingerprint": "fa7d0094b6c7653a23174ececf79df32214386b924f4f3b7e68e1ce28fc0bb4f"
+  },
+  "digests": {
+    "input": "7d8c937c4a4cd1f5313793653c7ff0bf4fde8edfa263226e0fb8a442964a7c64",
+    "result": "5a599fd0358516a81b27866e8d9826021ee9e60606b0413f326b5a27f806be14",
+    "proof": "0e91aba4196ee43d7c46cf9584fb50e1826e2debcfa39560b03347a66e511427"
+  }
+}
