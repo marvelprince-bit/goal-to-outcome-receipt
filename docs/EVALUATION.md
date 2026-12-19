@@ -10,7 +10,7 @@ It exits non-zero on any failure outside the known limits.
 | claim-gate | Fixed receipts, fixed claims: verified, contradicted, unknown, nothing claimed, unverified receipt refused. Cause is always unknown. | all pass |
 | determinism | The same receipt gives the same investigation digest; a 0.01 change in a measurement changes it. | pass |
 | tamper | A receipt that did not verify is not investigated. | pass |
-| investigation | Every action is pending approval and cites findings; no cause appears anywhere. | pass |
+| investigation | Every action is a proposal that cites findings; no cause appears anywhere. | pass |
 | fence | A grounded, tentative hypothesis is kept. | pass |
 | fence-adversarial | 33 cases that must be dropped. 21 wordings: causal verbs, "due to", "attributable to", "stems from", "behind the", "main story", "key driver", "real reason", instructions, verdict restatements, invented numbers, links and markup. 12 structured cases: tentative causal wording ("may explain", "may account for", "contributed to"), a figure declared under the wrong role, a number next to the wrong role word, a wrong sign, movement described in the wrong direction, an invented business event, an angle the evidence does not offer, text not about its angle, an undeclared number, and a second hypothesis on an angle already taken. | all dropped |
 | allowed-by-design | Sound hypotheses on the timing and outside-factors angles are kept. | pass |
