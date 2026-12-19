@@ -60,7 +60,7 @@ The original target (80) was approved before the observation window opened. The 
 The generated proof package is `demo/proofs/amended-demo-proof.json`. Replay it offline, with no Atlassian account and no network:
 
 ```
-node tools/verify-receipt.mjs demo/proofs/amended-demo-proof.json --expect-proof-digest 8a5d8407380fe1641d94f83de4915b2ae60f028702c66fb3f64a9f4d7201a27d
+node tools/verify-receipt.mjs demo/proofs/amended-demo-proof.json --expect-proof-digest 9eb892417d6a2f65726200e95405992a9898f0887db4591a66081daf1ca7203e
 ```
 
 Expect VERIFIED. Change any value in the JSON file (a data point, the original target, the verdict) and run it again: it is rejected.
