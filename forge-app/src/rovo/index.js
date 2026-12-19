@@ -1,7 +1,7 @@
-import { base, canViewIssues, hypothesize, store } from '../runtime.js';
+import { base, canViewIssues, decisions, hypothesize, store } from '../runtime.js';
 import { createAgentActions } from './actions.js';
 
-const actions = createAgentActions({ store, canViewIssues, hypothesize, getDeliveryEvidence: (p) => base.getDeliveryEvidence(p) });
+const actions = createAgentActions({ store, canViewIssues, hypothesize, decisions, getDeliveryEvidence: (p) => base.getDeliveryEvidence(p) });
 
 // Rovo calls each action function with (payload, context). Errors are returned, never thrown, so the agent can
 // tell the user what went wrong instead of guessing.

@@ -105,7 +105,7 @@ export function summarizeReceipt(r, integrity, proof, allVerified) {
   };
 }
 
-export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, hypothesize = null, now = () => new Date(), maxListed = 25 }) {
+export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, hypothesize = null, decisions = null, now = () => new Date(), maxListed = 25 }) {
   return {
     /** Lists contracts with saved receipts. */
     async listReceipts() {
@@ -148,9 +148,34 @@ export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, 
       }
       const r = h.receipts.find((x) => x.version === version);
       if (!r) return fail('NOT_FOUND', `Version ${version} of ${id} is missing from storage.`);
+      // Current human decisions on the newest recorded investigation of this version (read only). Omitted when none exists.
+      let actionDecisions;
+      if (decisions && typeof decisions.listInvestigations === 'function' && version === latest) {
+        try {
+          const list = await decisions.listInvestigations(id, 10);
+          const rec = list.ok ? list.records.find((x) => x.version === latest) : null;
+          if (rec) {
+            const d = await decisions.decisionsFor(id, rec.digest);
+            if (d?.ok) {
+              const acts = rec.investigation?.actions ?? [];
+              const count = (s) => acts.filter((a) => (d.actions[a.id]?.current?.status ?? 'pending') === s).length;
+              actionDecisions = {
+                investigationDigest: rec.digest,
+                total: acts.length,
+                pending: count('pending'),
+                approved: count('approved'),
+                rejected: count('rejected'),
+                needsMore: count('needs_more'),
+                tasks: acts.map((a) => d.actions[a.id]?.task?.issueKey).filter(Boolean),
+              };
+            }
+          }
+        } catch { /* decisions are extra context; the receipt is unaffected */ }
+      }
       return {
         ok: true,
         rules: RULES,
+        ...(actionDecisions ? { actionDecisions } : {}),
         latestVersion: latest,
         versions: h.receipts.map((x) => ({ version: x.version, outcome: x.verdict?.outcome, delivery: x.verdict?.delivery, savedAt: x.createdAt })),
         receipt: summarizeReceipt(
@@ -204,12 +229,35 @@ export function createAgentActions({ store, getDeliveryEvidence, canViewIssues, 
     async investigateGap(payload = {}) {
       const r = await investigateAgainstStore({ store, canViewIssues, contractId: payload.contractId, hypothesize, withAi: true });
       if (!r.ok) return r;
+      // The proposals are immutable and carry the status they were generated with. What people decided afterwards lives in
+      // the decision ledger, so read it (read only, same contract and digest the caller was already allowed to see).
+      let ledger = null;
+      if (decisions && typeof decisions.decisionsFor === 'function') {
+        try {
+          const d = await decisions.decisionsFor(r.contractId, r.digest);
+          if (d?.ok) ledger = d.actions ?? {};
+        } catch { ledger = null; }
+      }
+      const withDecisions = (r.actions ?? []).map((a) => {
+        if (!ledger) return a;
+        const entry = ledger[a.id];
+        const state = entry?.current?.status ?? 'pending';
+        return { ...a, decision: { state, ...(entry?.task?.issueKey ? { taskKey: entry.task.issueKey } : {}) } };
+      });
       return {
         ...r,
+        actions: withDecisions,
+        decisionState: ledger ? 'checked' : 'not_checked',
+        proposalStatus: r.status,
+        status: ledger
+          ? 'Proposals as generated. Each action shows its current human decision; an action with no decision is pending approval. No target or historical receipt has been modified.'
+          : 'Proposals only. Current human decisions were not checked, so any action may already have been approved or rejected. No target or historical receipt has been modified.',
         rules: [
           ...RULES,
           'Report the findings in three groups: verified facts, evidence gaps and cautions. Use the wording given.',
-          'Every action is a proposal for human review with status pending_approval. Say that nothing was changed.',
+          ledger
+            ? 'Each action is a proposal for human review. Report each action\'s decision.state (pending, approved, rejected or needs_more) and decision.taskKey when present. Call an action pending only when its decision.state is pending. Say that this read changed nothing.'
+            : 'Every action is a proposal for human review. Current decisions were not checked, so do not say any action is pending; say these are proposals only and that decisions were not checked. Say that nothing was changed.',
           'Do not offer an explanation of your own for why the target was missed. If the user asks why, say the receipt cannot say, and offer the evidence gaps and actions instead.',
           'If ai.hypotheses is not empty, show each one under the heading Untested hypotheses, word for word, with its test and the evidence needed, and say they were written by an AI from the findings and are not findings. If ai.state is not generated or cached, say in one line that AI hypotheses are unavailable right now and carry on.',
         ],
