@@ -83,8 +83,8 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
       const list = await store.listSubjects({ type: 'contract' });
       if (!list.ok) return list;
       const items = [];
-      // Thirty receipts per request keep it inside one function's time. The reply says how many were checked and how
-      // many exist, so a receipt past the first page is never silently left off the to-do list.
+      // Thirty receipts per request keep it inside one function's time. The reply says only whether more remain to be
+      // checked, never how many receipts exist: a count would reveal receipts this reader is not allowed to see.
       const from = Number.isInteger(offset) && offset > 0 ? offset : 0;
       const page = list.subjects.slice(from, from + 30);
       for (const s of page) {
@@ -121,7 +121,7 @@ export function createDecisionHandlers({ store, decisions, kv, canViewIssues, ji
         });
       }
       const checkedTo = from + page.length;
-      return { ok: true, items, monitor: await decisions.getHeartbeat(), checked: checkedTo, total: list.subjects.length, nextOffset: checkedTo < list.subjects.length ? checkedTo : null, partial: list.truncated === true };
+      return { ok: true, items, monitor: await decisions.getHeartbeat(), nextOffset: checkedTo < list.subjects.length ? checkedTo : null, partial: list.truncated === true };
     },
   };
 }

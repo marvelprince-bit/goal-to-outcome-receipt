@@ -115,7 +115,8 @@ export function createReceiptHandlers({ preview, store, canViewIssues, findChild
         });
       }
       const next = from + 30 < list.subjects.length ? from + 30 : null;
-      return { ok: true, receipts, offset: from, nextOffset: next, total: list.subjects.length, truncated: list.truncated || next !== null };
+      // No count of saved receipts is returned: it would include receipts this reader cannot see.
+      return { ok: true, receipts, nextOffset: next, truncated: list.truncated || next !== null };
     },
 
     async getReceiptHistory({ subjectId } = {}) {

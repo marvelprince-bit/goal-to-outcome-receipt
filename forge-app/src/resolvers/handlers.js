@@ -5,7 +5,8 @@ import {
   buildProofPackage,
   buildReceiptCore,
   computeDelivery,
-  DELIVERY_RULE_AS_OF,
+  CURRENT_RULE,
+  CURRENT_RULE_LEVEL,
   MAX_METRIC_ISSUES,
   buildCountSeries,
   computeOutcome,
@@ -184,7 +185,8 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
         issues: evidence.issues,
         contractDate,
         asOf: asOf ?? now().toISOString().slice(0, 10),
-        asOfRule: true,
+        ruleLevel: CURRENT_RULE_LEVEL,
+        readOn: now().toISOString().slice(0, 10),
       });
       return { ok: true, issues, delivery, warnings: evidence.warnings };
     },
@@ -233,14 +235,15 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
       if (!evidence.ok) return evidence;
 
       try {
-        const delivery = computeDelivery({ issues: evidence.issues, contractDate, asOf: asOfDate, asOfRule: true });
-        const outcome = computeOutcome({ contract, series: csv.rows, asOf: asOfDate, asOfRule: true });
+        const delivery = computeDelivery({ issues: evidence.issues, contractDate, asOf: asOfDate, ruleLevel: CURRENT_RULE_LEVEL, readOn: now().toISOString().slice(0, 10) });
+        const outcome = computeOutcome({ contract, series: csv.rows, asOf: asOfDate, ruleLevel: CURRENT_RULE_LEVEL });
         const receipt = buildReceiptCore({
           subject: { type: 'contract', id: subject.id.trim(), name: subject.name.trim() },
           contract,
           delivery,
           outcome,
           dataset: { hash: csv.hash, rowCount: csv.rowCount },
+          ruleLevel: CURRENT_RULE_LEVEL,
         });
         return { ok: true, preview: true, persisted: false, receipt, dataSource, warnings: evidence.warnings };
       } catch (e) {
@@ -292,7 +295,8 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
           asOf: asOfDate,
           dataRecordedAt: dataRecordedAt || null,
           previousProofDigest: previousProofDigest || null,
-          deliveryRule: DELIVERY_RULE_AS_OF,
+          deliveryRule: CURRENT_RULE,
+          readOn: now().toISOString().slice(0, 10),
         });
         const bo = proof.receipt?.outcome?.baseline;
         const minP = Number.isInteger(proof.receipt?.contract?.minPoints) ? proof.receipt.contract.minPoints : 3;
