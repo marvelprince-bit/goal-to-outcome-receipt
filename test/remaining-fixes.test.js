@@ -50,10 +50,10 @@ test('outcome notes warn about uneven readings and short baselines, without chan
   const c = { ...contract };
   delete c.baseline.value;
   const rows = amendmentDemo.rows;
-  const a = evaluateOutcome({ contract: c, series: rows, asOf: amendmentDemo.asOf });
+  const a = evaluateOutcome({ contract: c, series: rows, asOf: amendmentDemo.asOf, asOfRule: true });
   assert.ok(Array.isArray(a.notes));
   assert.match(a.aggregation, /equal-weighted mean/);
-  const dup = evaluateOutcome({ contract: c, series: [...rows, { ...rows[rows.length - 1] }], asOf: amendmentDemo.asOf });
+  const dup = evaluateOutcome({ contract: c, series: [...rows, { ...rows[rows.length - 1] }], asOf: amendmentDemo.asOf, asOfRule: true });
   assert.equal(dup.status, a.status);
   assert.ok(dup.notes.some((n) => /count equally|counts equally/.test(n)));
 });

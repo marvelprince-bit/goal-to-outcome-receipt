@@ -179,8 +179,9 @@ describe('handlers: previewReceipt reaches the unchanged engine', () => {
       ],
       contractDate: '2026-01-01',
       asOf: retention.asOf,
+      asOfRule: true,
     });
-    const outcome = computeOutcome({ contract: retention.contract, series: parsed.rows, asOf: retention.asOf });
+    const outcome = computeOutcome({ contract: retention.contract, series: parsed.rows, asOf: retention.asOf, asOfRule: true });
     const expected = buildReceiptCore({
       subject: { type: 'contract', id: 'RET-1', name: 'Improve retention' },
       contract: retention.contract,

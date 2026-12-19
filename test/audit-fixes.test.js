@@ -27,7 +27,7 @@ describe('audit fixes', () => {
 
   it('measurements dated after the as-of date are not counted', () => {
     const series = [...monthly(2026, 1, [70, 70, 70]), ...monthly(2026, 7, [80, 80, 80])];
-    const early = computeOutcome({ contract: base, series, asOf: '2026-08-15' });
+    const early = computeOutcome({ contract: base, series, asOf: '2026-08-15', asOfRule: true });
     assert.equal(early.observation.periodsCovered, 2);
     assert.equal(early.status, 'insufficient_evidence');
   });
