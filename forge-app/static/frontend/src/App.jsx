@@ -1108,12 +1108,12 @@ function NeedsAttention({ onOpen }) {
       )}
       {hb && res.items.length > 0 && <p className="note">The monitor last checked {hb.at.slice(0, 16).replace('T', ' ')} UTC. It re-reads the linked Jira work and reports changes. It changes nothing.</p>}
       {limits.length > 0 && <p className="note">Not checked by the monitor: {limits.join('; ')}.</p>}
-      {Number.isInteger(res.total) && (
+      {(res.nextOffset !== null && res.nextOffset !== undefined) || res.partial ? (
         <p className="note">
-          Checked {res.checked} of {res.total} saved receipt{res.total === 1 ? '' : 's'}.{res.partial ? ' The list of receipts itself was cut short, so more may exist.' : ''}{' '}
-          {res.nextOffset !== null && res.nextOffset !== undefined && <button className="link" onClick={next} disabled={more}>{more ? 'Checking...' : 'Check the next 30'}</button>}
+          Not every saved receipt has been checked yet.{' '}
+          {res.nextOffset !== null && res.nextOffset !== undefined && <button className="link" onClick={next} disabled={more}>{more ? 'Checking...' : 'Check more'}</button>}
         </p>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -1190,9 +1190,9 @@ function SavedTab({ form }) {
       )}
       {list?.ok && list.truncated && (
         <p className="note">
-          Showing {list.receipts.length} you can see{Number.isInteger(list.total) ? `, from the first ${Math.min(list.total, (list.nextOffset ?? list.total))} of ${list.total} saved` : ''}.{' '}
+          More saved receipts may be available.{' '}
           {list.nextOffset !== null && list.nextOffset !== undefined
-            ? <button className="link" disabled={busy} onClick={async () => { const x = await call('listSavedReceipts', { offset: list.nextOffset }); if (x?.ok) setList({ ...x, receipts: [...list.receipts, ...x.receipts] }); }}>Show the next 30</button>
+            ? <button className="link" disabled={busy} onClick={async () => { const x = await call('listSavedReceipts', { offset: list.nextOffset }); if (x?.ok) setList({ ...x, receipts: [...list.receipts, ...x.receipts] }); }}>Show more</button>
             : 'Look up an older one by its id below.'}
         </p>
       )}
