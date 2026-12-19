@@ -5,6 +5,7 @@ import {
   buildProofPackage,
   buildReceiptCore,
   computeDelivery,
+  DELIVERY_RULE_AS_OF,
   MAX_METRIC_ISSUES,
   buildCountSeries,
   computeOutcome,
@@ -183,6 +184,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
         issues: evidence.issues,
         contractDate,
         asOf: asOf ?? now().toISOString().slice(0, 10),
+        asOfRule: true,
       });
       return { ok: true, issues, delivery, warnings: evidence.warnings };
     },
@@ -231,8 +233,8 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
       if (!evidence.ok) return evidence;
 
       try {
-        const delivery = computeDelivery({ issues: evidence.issues, contractDate, asOf: asOfDate });
-        const outcome = computeOutcome({ contract, series: csv.rows, asOf: asOfDate });
+        const delivery = computeDelivery({ issues: evidence.issues, contractDate, asOf: asOfDate, asOfRule: true });
+        const outcome = computeOutcome({ contract, series: csv.rows, asOf: asOfDate, asOfRule: true });
         const receipt = buildReceiptCore({
           subject: { type: 'contract', id: subject.id.trim(), name: subject.name.trim() },
           contract,
@@ -290,6 +292,7 @@ export function createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw =
           asOf: asOfDate,
           dataRecordedAt: dataRecordedAt || null,
           previousProofDigest: previousProofDigest || null,
+          deliveryRule: DELIVERY_RULE_AS_OF,
         });
         const bo = proof.receipt?.outcome?.baseline;
         const minP = Number.isInteger(proof.receipt?.contract?.minPoints) ? proof.receipt.contract.minPoints : 3;
