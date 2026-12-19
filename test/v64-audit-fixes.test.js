@@ -71,7 +71,7 @@ const c3 = { direction: 'increase', cadence: 'monthly', baseline: { start: '2025
 const base6 = ['2025-01-01', '2025-02-01', '2025-03-01', '2025-04-01', '2025-05-01', '2025-06-01'].map((d) => ({ date: d, value: 70 }));
 const obs3 = ['2026-01-01', '2026-02-01', '2026-03-01'].map((d) => ({ date: d, value: 81 }));
 test('six missing months in a twelve-month baseline give insufficient evidence, with the reason', () => {
-  const r = computeOutcome({ contract: c3, series: [...base6, ...obs3], asOf: '2026-04-15', asOfRule: true });
+  const r = computeOutcome({ contract: c3, series: [...base6, ...obs3], asOf: '2026-04-15', ruleLevel: 2 });
   assert.equal(r.status, 'insufficient_evidence');
   assert.ok(r.reasons.some((x) => /6 of 12 expected baseline months have no data/.test(x)));
   assert.equal(r.baseline.expected, 12);
@@ -82,28 +82,27 @@ test('six missing months in a twelve-month baseline give insufficient evidence, 
 // #8 Repeated readings in one period cannot hide missing periods (pinned; already correct).
 test('three readings in one month count as one month of coverage', () => {
   const full = Array.from({ length: 12 }, (_, i) => ({ date: `2025-${String(i + 1).padStart(2, '0')}-01`, value: 70 }));
-  const r = computeOutcome({ contract: c3, series: [...full, ...['2026-01-01', '2026-01-10', '2026-01-20'].map((d) => ({ date: d, value: 81 }))], asOf: '2026-04-15', asOfRule: true });
+  const r = computeOutcome({ contract: c3, series: [...full, ...['2026-01-01', '2026-01-10', '2026-01-20'].map((d) => ({ date: d, value: 81 }))], asOf: '2026-04-15', ruleLevel: 2 });
   assert.equal(r.observation.periodsCovered, 1);
   assert.equal(r.status, 'insufficient_evidence');
 });
 
 // #4 The to-do list says how far it checked and can go further.
-test('needs attention reports how many receipts were checked and pages past thirty', async () => {
+test('needs attention pages past thirty without revealing how many receipts exist', async () => {
   const subjects = Array.from({ length: 35 }, (_, i) => ({ id: `C${i}` }));
   const store = { listSubjects: async () => ({ ok: true, subjects }), history: async () => ({ ok: true, receipts: [] }) };
   const h = createDecisionHandlers({ store, decisions: { getHeartbeat: async () => null }, kv: memoryKv(), canViewIssues: async () => ({ ok: true, allowed: true }), jira: {} });
   const a = await h.listNeedsAttention({});
-  assert.equal(a.checked, 30);
-  assert.equal(a.total, 35);
   assert.equal(a.nextOffset, 30);
+  assert.equal('total' in a || 'checked' in a, false, 'no count of receipts the reader may not see');
+  assert.equal(JSON.stringify(a).includes('35'), false);
   const b = await h.listNeedsAttention({ offset: 30 });
-  assert.equal(b.checked, 35);
   assert.equal(b.nextOffset, null);
 });
 
 // #5 Completion without a resolution date is disclosed.
 test('done work with no resolution date is counted but disclosed', () => {
-  const d = computeDelivery({ issues: [{ key: 'A-1', statusCategory: 'done', resolution: 'Done', createdAt: '2026-01-02' }], contractDate: '2026-01-01', asOf: '2026-03-31', asOfRule: true });
+  const d = computeDelivery({ issues: [{ key: 'A-1', statusCategory: 'done', resolution: 'Done', createdAt: '2026-01-02' }], contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 2 });
   assert.equal(d.done, 1);
   assert.equal(d.doneWithoutResolutionDate, 1);
   const legacy = computeDelivery({ issues: [{ key: 'A-1', statusCategory: 'done', resolution: 'Done' }], contractDate: '2026-01-01', asOf: '2026-03-31' });

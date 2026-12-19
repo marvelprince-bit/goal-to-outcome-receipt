@@ -84,7 +84,7 @@ test('work finished after the assessment date counts as open on that date', () =
     { key: 'A-2', statusCategory: 'done', resolution: 'Done', createdAt: '2026-01-05', resolvedAt: '2026-04-20' },
     { key: 'A-3', statusCategory: 'new', createdAt: '2026-05-01' },
   ];
-  const d = computeDelivery({ issues, contractDate: '2026-01-01', asOf: '2026-03-31', asOfRule: true });
+  const d = computeDelivery({ issues, contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 2 });
   assert.equal(d.total, 2, 'an issue created after the assessment date is left out');
   assert.equal(d.done, 1);
   assert.equal(d.doneAfterAsOf, 1);
@@ -95,10 +95,10 @@ test('work finished after the assessment date counts as open on that date', () =
 
 test('receipts with no late work keep exactly the fields they always had', () => {
   const issues = [{ key: 'A-1', statusCategory: 'done', resolution: 'Done', createdAt: '2026-01-05', resolvedAt: '2026-02-01' }];
-  const d = computeDelivery({ issues, contractDate: '2026-01-01', asOf: '2026-03-31', asOfRule: true });
+  const d = computeDelivery({ issues, contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 2 });
   assert.equal('doneAfterAsOf' in d, false);
   assert.equal('createdAfterAsOf' in d, false);
-  const noDate = computeDelivery({ issues: [{ key: 'A-1', statusCategory: 'done', resolution: 'Done' }], contractDate: '2026-01-01', asOf: '2026-03-31', asOfRule: true });
+  const noDate = computeDelivery({ issues: [{ key: 'A-1', statusCategory: 'done', resolution: 'Done' }], contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 2 });
   assert.equal(noDate.done, 1, 'an issue with no resolution date keeps its current status');
 });
 
@@ -134,8 +134,8 @@ test('a proof made before the as-of rule still verifies, even when it has work c
   assert.equal('deliveryRule' in legacy.inputs, false, 'no rule recorded');
   assert.equal(verifyProofPackage(legacy).ok, true, 'replays under the old rule');
   assert.equal(legacy.receipt.delivery.total, late.length, 'the old rule counted the late issue');
-  const current = buildProofPackage({ ...base, deliveryRule: 'as-of' });
-  assert.equal(current.inputs.deliveryRule, 'as-of');
+  const current = buildProofPackage({ ...base, deliveryRule: 'as-of-2' });
+  assert.equal(current.inputs.deliveryRule, 'as-of-2');
   assert.equal(verifyProofPackage(current).ok, true);
   assert.equal(current.receipt.delivery.createdAfterAsOf, 1, 'the new rule leaves it out');
   // Changing the rule in a package is caught: it is part of the input digest.

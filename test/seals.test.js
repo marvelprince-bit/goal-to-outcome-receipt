@@ -39,7 +39,7 @@ test('a seal keeps its first time and stores a fingerprint, not the contract', a
   assert.equal(b.seals[0].alreadySealed, true);
   assert.equal(b.seals[0].sealedAt, '2026-03-30T09:00:00.000Z');
   const rec = await kv.get(`seal:RET-1:${contractHash(amendmentDemo.versions[0].contract)}`);
-  assert.deepEqual(Object.keys(rec).sort(), ['contractId', 'hash', 'schema', 'sealedAt', 'sealedBy']);
+  assert.deepEqual(Object.keys(rec).sort(), ['contractId', 'hash', 'schema', 'sealedAt', 'sealedBy', 'slotted']);
 });
 
 test('a promise sealed before the window opened is shown as witnessed; the receipt itself is unchanged', async () => {
