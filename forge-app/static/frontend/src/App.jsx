@@ -1071,18 +1071,14 @@ function NeedsAttention({ onOpen }) {
   const next = async () => {
     setMore(true);
     try {
-      const x = await call('listNeedsAttention', { offset: res.nextOffset });
+      const x = await call('listNeedsAttention', { cursor: res.next });
       if (x?.ok) setRes({ ...x, items: [...res.items, ...x.items] });
     } finally { setMore(false); }
   };
   if (!res?.ok) return null;
   const hb = res.monitor;
   // What the monitor could not check is said, never implied away.
-  const limits = hb ? [
-    hb.liveTooLarge > 0 ? `${hb.liveTooLarge} receipt${hb.liveTooLarge === 1 ? ' links' : 's link'} more than 25 issues, too many for its live Jira check` : null,
-    hb.notReached > 0 ? `${hb.notReached} receipt${hb.notReached === 1 ? ' was' : 's were'} not reached in its last run and will be checked in a later one` : null,
-    hb.liveUnreadable > 0 ? `${hb.liveUnreadable} receipt${hb.liveUnreadable === 1 ? "'s" : "s'"} linked work could not be read` : null,
-  ].filter(Boolean) : [];
+  const limits = [];
   return (
     <div className="box legacy needs-attention">
       <strong>Needs attention</strong>
@@ -1093,6 +1089,7 @@ function NeedsAttention({ onOpen }) {
           {res.items.map((i) => (
             <li key={i.contractId}>
               <button onClick={() => onOpen(i.contractId)}>{i.contractId}</button> version {i.version}:
+              {i.unchecked && <span className="note"> The monitor could not check this receipt's linked work live: {i.unchecked === 'too_many_issues' ? 'it links more than 25 issues' : 'the issues could not be read'}.</span>}
               {i.undecided > 0 && <> {i.undecided} action{i.undecided === 1 ? '' : 's'} waiting{i.shortfall !== null && i.shortfall !== undefined ? `, gap to the original target ${i.shortfall}` : ''} <span className="note">(found by {i.source === 'monitor' ? 'the hourly monitor' : 'a person'})</span></>}
               {i.deliveryChanged && (
                 <div className="note">
@@ -1108,10 +1105,10 @@ function NeedsAttention({ onOpen }) {
       )}
       {hb && res.items.length > 0 && <p className="note">The monitor last checked {hb.at.slice(0, 16).replace('T', ' ')} UTC. It re-reads the linked Jira work and reports changes. It changes nothing.</p>}
       {limits.length > 0 && <p className="note">Not checked by the monitor: {limits.join('; ')}.</p>}
-      {(res.nextOffset !== null && res.nextOffset !== undefined) || res.partial ? (
+      {res.more ? (
         <p className="note">
           Not every saved receipt has been checked yet.{' '}
-          {res.nextOffset !== null && res.nextOffset !== undefined && <button className="link" onClick={next} disabled={more}>{more ? 'Checking...' : 'Check more'}</button>}
+          {res.next && <button className="link" onClick={next} disabled={more}>{more ? 'Checking...' : 'Check more'}</button>}
         </p>
       ) : null}
     </div>
@@ -1191,8 +1188,8 @@ function SavedTab({ form }) {
       {list?.ok && list.truncated && (
         <p className="note">
           More saved receipts may be available.{' '}
-          {list.nextOffset !== null && list.nextOffset !== undefined
-            ? <button className="link" disabled={busy} onClick={async () => { const x = await call('listSavedReceipts', { offset: list.nextOffset }); if (x?.ok) setList({ ...x, receipts: [...list.receipts, ...x.receipts] }); }}>Show more</button>
+          {list.next
+            ? <button className="link" disabled={busy} onClick={async () => { const x = await call('listSavedReceipts', { cursor: list.next }); if (x?.ok) setList({ ...x, receipts: [...list.receipts, ...x.receipts] }); }}>Show more</button>
             : 'Look up an older one by its id below.'}
         </p>
       )}
