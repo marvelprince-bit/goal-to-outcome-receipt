@@ -12,6 +12,10 @@ import { monitorTick } from './monitor.js';
 
 // Runs as the signed-in user, so Jira permissions are enforced per person.
 // The fields list is part of the literal route text; only the key is interpolated (and escaped by `route`).
+// Status history of one issue, one page. Read only; used to date done issues that have no resolution date.
+export const fetchChangelogRaw = (key, startAt) =>
+  api.asUser().requestJira(route`/rest/api/3/issue/${key}/changelog?startAt=${startAt}&maxResults=100`, { headers: { Accept: 'application/json' } });
+
 export const fetchIssueRaw = (key) =>
   api
     .asUser()
@@ -56,7 +60,7 @@ export const requestGraph = (query, variables) => api.asUser().requestTeamworkGr
 
 const kv = createForgeKv();
 export const store = createReceiptStore(kv);
-export const base = createHandlers({ fetchIssueRaw, searchIssuesRaw, searchPageRaw, requestGraph, goalCache: kv });
+export const base = createHandlers({ fetchIssueRaw, fetchChangelogRaw, searchIssuesRaw, searchPageRaw, requestGraph, goalCache: kv });
 // Receipts whose data was counted from a Jira query are shown only to readers who can reproduce those counts.
 canViewIssues.metricSources = createMetricSourceCheck((p) => base.pullMetric(p));
 // Untested hypotheses from the Forge LLM, fenced and cached by hypotheses.js. Any failure falls back to nothing.
@@ -107,6 +111,8 @@ export const decisionHandlers = createDecisionHandlers({ store, decisions, kv, c
 // Read only, as the app (there is no user in a scheduled run). It is only used to report that linked work changed.
 const fetchIssueAsApp = (key) =>
   api.asApp().requestJira(route`/rest/api/3/issue/${key}?fields=summary,status,issuetype,resolution,resolutiondate,created,duedate,parent`, { headers: { Accept: 'application/json' } });
-const baseAsApp = createHandlers({ fetchIssueRaw: fetchIssueAsApp });
+const fetchChangelogAsApp = (key, startAt) =>
+  api.asApp().requestJira(route`/rest/api/3/issue/${key}/changelog?startAt=${startAt}&maxResults=100`, { headers: { Accept: 'application/json' } });
+const baseAsApp = createHandlers({ fetchIssueRaw: fetchIssueAsApp, fetchChangelogRaw: fetchChangelogAsApp });
 const readLive = (keys, ruleLevel) => baseAsApp.getDeliveryEvidence({ keys, contractDate: '2000-01-01', asOf: new Date().toISOString().slice(0, 10), ruleLevel });
 export const runMonitor = () => monitorTick({ store, decisions, readLive });

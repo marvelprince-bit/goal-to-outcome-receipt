@@ -63,9 +63,11 @@ export async function monitorTick({ store, decisions, readLive = null, now = () 
         // The fingerprint's recipe depends on the rule the receipt was made under; read live under the same one. Under a
         // label released with two readings the fingerprint is the same for both, so the first is used.
         const readings = readingsOf(h.latestRule) ?? [0];
-        const live = await readLive(latestKeys, readings[readings.length - 1] >= 3 ? 3 : readings[0]);
+        const live = await readLive(latestKeys, readings[readings.length - 1] >= 3 ? readings[readings.length - 1] : readings[0]);
         const stored = latest.delivery ?? {};
-        if (live?.ok === true && live.delivery) {
+        // A status history that could not be read makes the live fingerprint incomplete: that is "cannot tell", never "changed".
+        const historyMissing = Array.isArray(live?.warnings) && live.warnings.some((w) => w?.code === 'HISTORY_UNAVAILABLE');
+        if (live?.ok === true && live.delivery && !historyMissing) {
           liveChecked += 1;
           // Receipts saved before the evidence digest existed have nothing to compare with. That is "cannot tell", never
           // "changed": a missing stored digest must not be read as a difference.
