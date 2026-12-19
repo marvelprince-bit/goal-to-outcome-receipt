@@ -103,7 +103,8 @@ export async function getIssueGoals({ fetchIssueRaw, requestGraph, cloudId, retr
   if (own.goals.length > 0 || !issue.parentKey) return { ok: true, issueKey: p.key, goals: own.goals, via: null };
 
   const parent = await readIdAndParent(fetchIssueRaw, issue.parentKey);
-  if (!parent.ok) return { ok: true, issueKey: p.key, goals: [], via: null };
+  // The parent could not be read, so "no goal" would be a guess. Say that the parent was not checked.
+  if (!parent.ok) return { ok: true, issueKey: p.key, goals: [], via: null, parentUnchecked: true, parentKey: issue.parentKey };
   const inherited = await goalsFor(requestGraph, issueAri(cloudId, parent.id), { retryDelayMs });
   if (!inherited.ok) return inherited;
   return { ok: true, issueKey: p.key, goals: inherited.goals, via: inherited.goals.length ? issue.parentKey : null };
