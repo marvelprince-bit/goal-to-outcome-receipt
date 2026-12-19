@@ -88,16 +88,18 @@ test('three readings in one month count as one month of coverage', () => {
 });
 
 // #4 The to-do list says how far it checked and can go further.
-test('needs attention pages past thirty without revealing how many receipts exist', async () => {
+test('needs attention pages within its time budget without revealing how many receipts exist', async () => {
   const subjects = Array.from({ length: 35 }, (_, i) => ({ id: `C${i}` }));
-  const store = { listSubjects: async () => ({ ok: true, subjects }), history: async () => ({ ok: true, receipts: [] }) };
-  const h = createDecisionHandlers({ store, decisions: { getHeartbeat: async () => null }, kv: memoryKv(), canViewIssues: async () => ({ ok: true, allowed: true }), jira: {} });
-  const a = await h.listNeedsAttention({});
-  assert.equal(a.nextOffset, 30);
+  const slow = async () => { await new Promise((r) => setTimeout(r, 3)); return { ok: true, receipts: [] }; };
+  const store = { listSubjects: async () => ({ ok: true, subjects }), history: slow };
+  const h = createDecisionHandlers({ store, decisions: { getHeartbeat: async () => ({ at: 't', checked: 35, total: 35, liveTooLarge: 2 }) }, kv: memoryKv(), canViewIssues: async () => ({ ok: true, allowed: true }), jira: {}, listBudgetMs: 20 });
+  const a = await h.listNeedsAttention({}, { accountId: 'u1' });
+  assert.ok(typeof a.next === 'string' && a.more === true, 'stopped within the budget');
   assert.equal('total' in a || 'checked' in a, false, 'no count of receipts the reader may not see');
-  assert.equal(JSON.stringify(a).includes('35'), false);
-  const b = await h.listNeedsAttention({ offset: 30 });
-  assert.equal(b.nextOffset, null);
+  assert.deepEqual(a.monitor, { at: 't' }, 'site-wide monitor statistics are not returned');
+  let next = a.next;
+  for (let i = 0; i < 40 && next; i += 1) next = (await h.listNeedsAttention({ cursor: next }, { accountId: 'u1' })).next;
+  assert.equal(next, null, 'every receipt is reached in the end');
 });
 
 // #5 Completion without a resolution date is disclosed.

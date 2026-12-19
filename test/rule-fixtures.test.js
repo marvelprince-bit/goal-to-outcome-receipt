@@ -13,7 +13,8 @@ const FIXTURES = [
   ['v61-unlabelled-proof.json', 'no rule, as calculated by v61'],
   ['v63-as-of-proof.json', 'rule as-of, as calculated up to v63'],
   ['v64-as-of-proof.json', 'rule as-of, as calculated by v64'],
-  ['v65-as-of-2-proof.json', 'rule as-of-2, the current rule'],
+  ['v65-as-of-2-proof.json', 'rule as-of-2, as calculated by v65'],
+  ['v66-as-of-3-proof.json', 'rule as-of-3, the current rule'],
 ];
 
 for (const [file, what] of FIXTURES) {
@@ -26,8 +27,8 @@ for (const [file, what] of FIXTURES) {
 }
 
 test('the current rule has a frozen fixture', () => {
-  assert.equal(CURRENT_RULE, 'as-of-2', 'a new rule needs a new fixture added above');
-  assert.deepEqual(Object.keys(RULES), ['as-of', 'as-of-2']);
+  assert.equal(CURRENT_RULE, 'as-of-3', 'a new rule needs a new fixture added above');
+  assert.deepEqual(Object.keys(RULES), ['as-of', 'as-of-2', 'as-of-3']);
 });
 
 test('a proof under a rule this engine does not know is never replayed under a guessed one', () => {

@@ -110,8 +110,113 @@ test('receipt limitations count missing periods, not readings', () => {
 
 test('the saved list never reports how many receipts exist', async () => {
   const subjects = Array.from({ length: 35 }, (_, i) => ({ id: `C${i}` }));
-  const h = createReceiptHandlers({ store: { listSubjects: async () => ({ ok: true, subjects }), history: async () => ({ ok: true, receipts: [] }) }, canViewIssues: async () => ({ ok: true, allowed: true }), preview: async () => ({}) });
-  const r = await h.listSavedReceipts({});
+  const slow = async () => { await new Promise((r) => setTimeout(r, 3)); return { ok: true, receipts: [] }; };
+  const h = createReceiptHandlers({ store: { listSubjects: async () => ({ ok: true, subjects }), history: slow }, canViewIssues: async () => ({ ok: true, allowed: true }), preview: async () => ({}), listBudgetMs: 20, kv: memoryKv() });
+  const r = await h.listSavedReceipts({}, { accountId: 'u1' });
   assert.equal('total' in r, false);
-  assert.equal(r.nextOffset, 30);
+  assert.ok(typeof r.next === 'string');
+  const all = await createReceiptHandlers({ store: { listSubjects: async () => ({ ok: true, subjects }), history: async () => ({ ok: true, receipts: [] }) }, canViewIssues: async () => ({ ok: true, allowed: true }), preview: async () => ({}) }).listSavedReceipts({});
+  assert.equal(all.next, null, 'with time to spare, the whole list is checked in one request');
+});
+
+// ---------- round 4 (v66) ----------
+
+
+test('the Claim Gate summary does not call completed work incomplete when only the target is claimed', () => {
+  const delivery = computeDelivery({ issues: ['A-1', 'A-2', 'A-3'].map((k) => ({ key: k, statusCategory: 'done', resolution: 'Done', createdAt: '2026-01-02', resolvedAt: '2026-02-01' })), contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 3, readOn: '2026-12-19' });
+  const outcome = computeOutcome({ contract: amendmentDemo.versions[0].contract, series: amendmentDemo.rows, asOf: amendmentDemo.asOf, ruleLevel: 3 });
+  const receipt = buildReceiptCore({ subject: { type: 'contract', id: 'C1', name: 'n' }, contract: amendmentDemo.versions[0].contract, delivery, outcome, dataset: { hash: 'h', rowCount: 1 }, ruleLevel: 3 });
+  const c = evaluateClaim({ receipt, claim: { targetAchieved: true }, receiptVerified: true });
+  assert.doesNotMatch(c.supportedStatement, /not fully completed/);
+  assert.match(c.supportedStatement, /The linked work was completed \(3 of 3 issues done\)/);
+});
+
+test('an excluded duplicate without a resolution date does not make delivered work uncertain (rule 3)', () => {
+  const issues = [
+    { key: 'A-1', statusCategory: 'done', resolution: 'Done', createdAt: '2026-01-02', resolvedAt: '2026-02-01' },
+    { key: 'A-2', statusCategory: 'done', resolution: 'Duplicate', createdAt: '2026-01-02' },
+  ];
+  const d3 = computeDelivery({ issues, contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 3, readOn: '2026-12-19' });
+  assert.equal(d3.status, 'completed');
+  assert.equal('doneWithoutResolutionDate' in d3, false);
+  const d2 = computeDelivery({ issues, contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 2, readOn: '2026-12-19' });
+  assert.equal(d2.doneWithoutResolutionDate, 1, 'rule 2 receipts keep the calculation they were made with');
+});
+
+test('moving a resolution date changes the evidence fingerprint under rule 3, and only there', () => {
+  const at = (r) => [{ key: 'A-1', statusCategory: 'done', resolution: 'Done', createdAt: '2026-01-02', resolvedAt: r }];
+  const a = computeDelivery({ issues: at('2026-02-01'), contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 3 });
+  const b = computeDelivery({ issues: at('2026-03-01'), contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 3 });
+  assert.notEqual(a.evidence.digest, b.evidence.digest);
+  const a2 = computeDelivery({ issues: at('2026-02-01'), contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 2 });
+  const b2 = computeDelivery({ issues: at('2026-03-01'), contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 2 });
+  assert.equal(a2.evidence.digest, b2.evidence.digest, 'older receipts keep their fingerprint recipe');
+});
+
+test('the monitor compares each receipt under its own rule, so an old receipt is not reported as changed', async () => {
+  const { monitorTick } = await import('../forge-app/src/monitor.js');
+  const issues = [{ key: 'A-1', statusCategory: 'done', resolution: 'Done', createdAt: '2026-01-02', resolvedAt: '2026-02-01' }];
+  const stored2 = computeDelivery({ issues, contractDate: '2026-01-01', asOf: '2026-03-31', ruleLevel: 2 });
+  const asked = [];
+  const readLive = async (keys, level) => { asked.push(level); return { ok: true, delivery: computeDelivery({ issues, contractDate: '2000-01-01', asOf: '2026-12-19', ruleLevel: level }) }; };
+  const drifts = [];
+  const store = {
+    listSubjects: async () => ({ ok: true, subjects: [{ id: 'C1' }] }),
+    history: async () => ({ ok: true, latestRule: 'as-of-2', receipts: [{ version: 1, delivery: stored2 }], integrity: [{ version: 1, ok: true }], proofs: [{ version: 1, ok: true }], chainVerified: true, latestLinked: { complete: true, keys: ['A-1'] } }),
+  };
+  await monitorTick({ store, decisions: { heartbeat: async () => {}, saveDrift: async (id, r) => drifts.push(r), saveInvestigation: async () => ({ ok: true }) }, readLive, now: () => new Date('2026-12-19T00:00:00Z') });
+  assert.deepEqual(asked, [2]);
+  assert.equal(drifts[0].changed, false);
+});
+
+test('a seal retried after a failed write reuses its slot', async () => {
+  const base = memoryKv();
+  const k = amendmentDemo.versions[0].contract;
+  let failOnce = true;
+  const kv = { ...base, setIfAbsent: async (key, v) => { if (failOnce && key.startsWith('seal:')) { failOnce = false; throw new Error('storage down'); } return base.setIfAbsent(key, v); } };
+  const s = createSealStore(kv);
+  await assert.rejects(() => s.seal({ contractId: 'C1', versions: [{ contract: k }], by: 'a', nowIso: '2026-01-01T00:00:00Z' }));
+  const r = await s.seal({ contractId: 'C1', versions: [{ contract: k }], by: 'a', nowIso: '2026-01-01T00:01:00Z' });
+  assert.equal(r.ok, true);
+  const used = [];
+  for (let n = 1; n <= 10; n += 1) if (await base.get(`sealslot:C1:a:a:${n}`)) used.push(n);
+  assert.deepEqual(used, [1], 'one promise, one slot');
+});
+
+// ---------- round 5 (v67) ----------
+import { readFileSync } from 'node:fs';
+
+test('every Jira issue request the app makes, as the user or as the app, asks for the resolution date', () => {
+  const src = readFileSync(new URL('../forge-app/src/runtime.js', import.meta.url), 'utf8');
+  const issueReads = src.match(/rest\/api\/3\/issue\/\$\{(key|k)\}\?fields=[^`]*/g) ?? [];
+  const statusReads = issueReads.filter((r) => /status/.test(r));
+  assert.ok(statusReads.length >= 2, 'both the user read and the monitor read are found');
+  for (const r of statusReads) assert.match(r, /resolutiondate/, r);
+});
+
+test('paging tokens reveal no storage position and work only for the person they were given to', async () => {
+  const subjects = Array.from({ length: 35 }, (_, i) => ({ id: `C${i}` }));
+  const kv = memoryKv();
+  const slow = async () => { await new Promise((r) => setTimeout(r, 3)); return { ok: true, receipts: [] }; };
+  const h = createReceiptHandlers({ store: { listSubjects: async () => ({ ok: true, subjects }), history: slow }, canViewIssues: async () => ({ ok: true, allowed: true }), preview: async () => ({}), listBudgetMs: 20, kv });
+  const a = await h.listSavedReceipts({}, { accountId: 'u1' });
+  assert.match(a.next, /^[0-9a-f-]{36}$/);
+  assert.equal(Object.values(a).some((v) => Number.isInteger(v)), false, 'no number in the reply');
+  // Someone else presenting the token starts from the beginning: it does not carry them forward.
+  let seen = 0;
+  const counting = createReceiptHandlers({ store: { listSubjects: async () => ({ ok: true, subjects }), history: async (s) => { seen += 1; return { ok: true, receipts: [] }; } }, canViewIssues: async () => ({ ok: true, allowed: true }), preview: async () => ({}), kv });
+  await counting.listSavedReceipts({ cursor: a.next }, { accountId: 'u2' });
+  assert.equal(seen, 35, 'u2 was not moved forward by u1\'s token');
+});
+
+test('the hourly monitor reaches every receipt even when each run is cut short', async () => {
+  const { monitorTick } = await import('../forge-app/src/monitor.js');
+  const subjects = Array.from({ length: 23 }, (_, i) => ({ id: `C${String(i).padStart(2, '0')}` }));
+  const visited = new Set();
+  let hb = null;
+  const store = { listSubjects: async () => ({ ok: true, subjects }), history: async ({ id }) => { visited.add(id); await new Promise((r) => setTimeout(r, 4)); return { ok: true, receipts: [] }; } };
+  const decisions = { heartbeat: async (v) => { hb = v; }, getHeartbeat: async () => hb, saveDrift: async () => {}, saveInvestigation: async () => ({ ok: true }) };
+  // Each run has time for only a few receipts, and every run happens in the same hour.
+  for (let run = 0; run < 12; run += 1) await monitorTick({ store, decisions, now: () => new Date('2026-12-19T05:00:00Z'), budgetMs: 10, maxContracts: 50 });
+  assert.equal(visited.size, 23, `missed: ${subjects.map((s) => s.id).filter((id) => !visited.has(id)).join(', ')}`);
 });

@@ -54,7 +54,8 @@ describe('audit #17: the monitor reaches every contract over time', () => {
       listSubjects: async () => ({ ok: true, subjects: ids.map((id) => ({ id })) }),
       history: async ({ id }) => { seen.add(id); return { ok: false }; },
     };
-    for (let h = 0; h < 7; h += 1) await monitorTick({ store, decisions: { heartbeat: async () => {}, saveDrift: async () => {} }, maxContracts: 3, now: () => new Date(Date.UTC(2026, 11, 18, h)) });
+    let hb = null; // the real decision store keeps the heartbeat (and the monitor's cursor) between runs
+    for (let h = 0; h < 7; h += 1) await monitorTick({ store, decisions: { heartbeat: async (v) => { hb = v; }, getHeartbeat: async () => hb, saveDrift: async () => {} }, maxContracts: 3, now: () => new Date(Date.UTC(2026, 11, 18, h)) });
     assert.equal(seen.size, 7);
   });
 });
@@ -102,7 +103,8 @@ describe('second audit: live Jira readings reach every contract', () => {
       listSubjects: async () => ({ ok: true, subjects: ids.map((id) => ({ id })) }),
       history: async ({ id }) => ({ ok: true, receipts: [{ ...receipt, id }], integrity: [{ version: 1, ok: true }], proofs: [{ version: 1, ok: true }], chainVerified: true, latestLinked: { complete: true, keys: [`K-${id}`] } }),
     };
-    const decisions = { heartbeat: async () => {}, saveDrift: async () => {}, recordInvestigation: async () => ({}), saveInvestigation: async () => ({}) };
+    let hb = null;
+    const decisions = { heartbeat: async (v) => { hb = v; }, getHeartbeat: async () => hb, saveDrift: async () => {}, recordInvestigation: async () => ({}), saveInvestigation: async () => ({}) };
     const readLive = async (keys) => { live.add(keys[0]); return { ok: true, delivery: { status: 'completed', done: 1, total: 1, evidence: { digest: 'd' } } }; };
     for (let hr = 0; hr < 5; hr += 1) await monitorTick({ store, decisions, readLive, maxLive: 20, now: () => new Date(Date.UTC(2026, 11, 18, hr)) });
     assert.equal(live.size, 25);
