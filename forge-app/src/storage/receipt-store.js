@@ -193,7 +193,11 @@ const describeSource = (x) => (x && typeof x === 'object' && x.jql ? `a Jira que
 /** Whether two versions' data sources differ: Jira against CSV, or a different query or window. */
 function sourceChanged(was, now) {
   const q = (x) => (x && typeof x === 'object' && x.jql ? JSON.stringify([x.jql, x.dateField, x.bucket, x.from, x.to]) : 'csv');
-  return q(was) !== q(now);
+  if (q(was) !== q(now)) return true;
+  // The same query matching a different set of issues is a different origin, even when the counts agree. Compared only
+  // when both sides carry the fingerprint, so a source saved before it existed is not reported as changed.
+  const set = (x) => (x && typeof x === 'object' && typeof x.issueSetHash === 'string' ? x.issueSetHash : null);
+  return set(was) !== null && set(now) !== null && set(was) !== set(now);
 }
 
 function promiseKey(c) {
@@ -707,7 +711,16 @@ export function createReceiptStore(kv, { legacyNoPromiseCheck = false } = {}) {
             acquisitions = acquisitions.slice(-50).map(({ key: _k, ...rest }) => rest);
           }
         } catch { /* a hint only */ }
-        return { ok: true, receipts, integrity, proofs, sources, acquisitions, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok), chainVerified: integrity.length > 0 && integrity.every((i) => i.ok) && proofs.every((p) => p.ok === true) };
+        // When each issue first appeared in a saved version. That date is recorded by this app; Jira does not record when
+        // an issue was linked to a receipt, and its creation date is a different thing.
+        const firstLinked = {};
+        proofsRaw.forEach((p, i) => {
+          const at = receipts[i]?.createdAt ?? null;
+          for (const it of Array.isArray(p?.inputs?.issues) ? p.inputs.issues : []) {
+            if (typeof it?.key === 'string' && !firstLinked[it.key]) firstLinked[it.key] = { version: receipts[i]?.version ?? i + 1, at };
+          }
+        });
+        return { ok: true, receipts, integrity, proofs, sources, acquisitions, firstLinked, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok), chainVerified: integrity.length > 0 && integrity.every((i) => i.ok) && proofs.every((p) => p.ok === true) };
       } catch (e) {
         return fail('STORAGE_UNAVAILABLE', 'Receipt storage could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
       }
