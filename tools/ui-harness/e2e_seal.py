@@ -36,6 +36,7 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=Dates in this receipt')
     w = pg.inner_text('main')
     ok('dates box labels entered and recorded dates', 'Dates in this receipt' in w and 'Entered by a person' in w and 'Recorded by this app' in w)
+    ok('evidence coverage shown in the hero', 'Evidence coverage.' in w and 'with data' in w)
     ok('first-linked box shown', 'When each issue was first linked' in w and 'GTOR-51' in w)
     pg.screenshot(path='s_seal.png', full_page=True)
     ok('no page errors', not errs)
