@@ -45,6 +45,9 @@ const indexKey = (s) => `${base(s)}:index`;
 const proofKey = (s, n) => `${versionKey(s, n)}:proof`;
 // Where a version's outcome numbers came from when the app pulled them from Jira. Kept beside the version, never
 // inside it, so it cannot affect the seal or any older record. It is checked against the version's own data fingerprint.
+const acqPrefix = (s) => `${base(s)}:acq:`;
+const acqKey = (s, n) => `${acqPrefix(s)}${String(n).padStart(6, '0')}`;
+const ACQ_MAX = 200;
 const sourceKey = (s, n) => `${versionKey(s, n)}:source`;
 const linkKey = (issueKey, s) => `link:issue:${issueKey}:${s.type}:${s.id}`;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/;
@@ -387,7 +390,25 @@ export function createReceiptStore(kv, { legacyNoPromiseCheck = false } = {}) {
           // version, say so: the saved version keeps its original source and the new one is not recorded.
           const sealedSource = cur.latest.dataSource ?? null;
           const note = [];
-          if (sourceChanged(sealedSource, source)) note.push(`The data now comes from ${describeSource(source)}, but the saved version records ${describeSource(sealedSource)}. The numbers are identical, so no new version was made and the recorded source is unchanged.`);
+          if (sourceChanged(sealedSource, source)) {
+            note.push(`The data now comes from ${describeSource(source)}, but the saved version records ${describeSource(sealedSource)}. The numbers are identical, so no new version was made and the sealed source of version ${cur.latest.version} is unchanged. This change of origin is kept in the evidence acquisition log.`);
+            // The same numbers reached from a different origin are evidence too. Keep it in a separate log beside the
+            // versions (not sealed, capped), so the history shows the origin changed without forcing a new receipt.
+            // Each acquisition is its own record under the next free number (create-only), so two at once never overwrite each other.
+            try {
+              const entry = { at: nowIso, version: cur.latest.version, source: source && typeof source === 'object' ? { ...plain(source), description: describeSource(source) } : { description: describeSource(source) }, sealedSource: describeSource(sealedSource), numbersIdentical: true };
+              let n = 1;
+              if (typeof kv.listByPrefix === 'function') {
+                let cursor;
+                n = 0;
+                do { const page = await kv.listByPrefix(acqPrefix(s.subject), cursor); n += page.results.length; cursor = page.nextCursor; } while (cursor && n < ACQ_MAX);
+                n += 1;
+              }
+              for (let i = 0; i < 8 && n <= ACQ_MAX; i += 1, n += 1) {
+                if (await kv.setIfAbsent(acqKey(s.subject, n), entry)) break;
+              }
+            } catch { note.push('The acquisition log could not be written.'); }
+          }
           const warn = [...relink, ...note];
           return warn.length ? { ...same, warnings: warn } : same;
         }
@@ -677,7 +698,16 @@ export function createReceiptStore(kv, { legacyNoPromiseCheck = false } = {}) {
           proofs.push({ version: n, ...pc });
           previousDigest = proof?.digests?.proof ?? null;
         }
-        return { ok: true, receipts, integrity, proofs, sources, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok), chainVerified: integrity.length > 0 && integrity.every((i) => i.ok) && proofs.every((p) => p.ok === true) };
+        let acquisitions = [];
+        try {
+          if (typeof kv.listByPrefix === 'function') {
+            let cursor;
+            do { const page = await kv.listByPrefix(acqPrefix(s.subject), cursor); for (const r of page.results) if (r.value && typeof r.value === 'object') acquisitions.push({ key: r.key, ...r.value }); cursor = page.nextCursor; } while (cursor && acquisitions.length < ACQ_MAX);
+            acquisitions.sort((a, b) => (a.key < b.key ? -1 : 1));
+            acquisitions = acquisitions.slice(-50).map(({ key: _k, ...rest }) => rest);
+          }
+        } catch { /* a hint only */ }
+        return { ok: true, receipts, integrity, proofs, sources, acquisitions, linked: linkedOf(proofsRaw), latestLinked: linkedOf(proofsRaw.slice(-1)), allVerified: integrity.every((i) => i.ok), chainVerified: integrity.length > 0 && integrity.every((i) => i.ok) && proofs.every((p) => p.ok === true) };
       } catch (e) {
         return fail('STORAGE_UNAVAILABLE', 'Receipt storage could not be reached.', { detail: e instanceof Error ? e.message : String(e) });
       }
