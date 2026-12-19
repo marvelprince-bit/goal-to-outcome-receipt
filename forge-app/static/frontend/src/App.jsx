@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { call, openUrl, where } from './api.js';
 import { helpFor } from './errors.js';
+import { EvidenceMap, OutcomeHero } from './Intelligence.jsx';
 
 const TABS = ['1. Outcome contract', '2. Jira evidence', '3. Outcome data', '4. Receipt preview', 'Saved receipts'];
 const today = () => new Date().toISOString().slice(0, 10);
@@ -602,7 +603,7 @@ function MetricsPanel({ r }) {
   );
 }
 
-function ReceiptBody({ r, stamp, warnings }) {
+function ReceiptBody({ r, stamp, warnings, series = null, trust = { kind: 'preview', text: 'Preview, not saved' }, contractId = null, verified = null }) {
   const d = r.delivery ?? {};
   const o = r.outcome ?? {};
   const drift = r.commitments?.drift;
@@ -612,6 +613,7 @@ function ReceiptBody({ r, stamp, warnings }) {
       <span className="stamp">{stamp}</span>
       <h3>{r.subject.name} <small>({r.subject.id}{r.createdAt ? `, saved ${fmtWhen(r.createdAt)}` : ''})</small></h3>
       <p className="headline">{r.headline}</p>
+      <OutcomeHero r={r} series={series} trust={trust} />
       <div className="verdicts">
         <Verdict label="Delivery" value={r.verdict.delivery} detail={typeof d.total === 'number' ? `${d.done} of ${d.total} linked work items done` : null} />
         <Verdict label="Outcome" value={r.verdict.outcome} detail={progress} />
@@ -619,8 +621,12 @@ function ReceiptBody({ r, stamp, warnings }) {
       {drift?.differs && (
         <p className="note">The outcome verdict is against the current promise. Against the original promise it is {label(drift.originalStatus).toLowerCase()}.</p>
       )}
-      <PromiseChart r={r} />
-      <MetricsPanel r={r} />
+      <EvidenceMap r={r} contractId={contractId} verified={verified} />
+      <details className="more-views">
+        <summary>More views of the same numbers</summary>
+        <PromiseChart r={r} />
+        <MetricsPanel r={r} />
+      </details>
       {r.commitments && <CommitmentsView c={r.commitments} />}
       {(d.steps?.length || o.steps?.length) ? (
         <>
@@ -721,7 +727,7 @@ function ReceiptTab({ form, amendments, keysText, csvText, metricSource, preview
       <div className="row"><button onClick={build} disabled={busy}>Build receipt preview</button></div>
       {preview && !preview.ok && <ErrorBox error={preview.error} />}
       {r && preview.dataSource && <div className="box info"><strong>Outcome data pulled from Jira by the app.</strong><p className="note">{preview.dataSource.issuesMatched} issues matched ({preview.dataSource.issuesCounted} in {preview.dataSource.periods} complete periods up to {preview.dataSource.lastPeriod}). Query: {preview.dataSource.jql}. {preview.dataSource.note}</p></div>}
-      {r && <ReceiptBody r={r} stamp="PREVIEW, NOT SAVED" warnings={preview.warnings} />}
+      {r && <ReceiptBody r={r} stamp="PREVIEW, NOT SAVED" warnings={preview.warnings} series={preview.proof?.inputs?.dataset?.rows ?? null} />}
       {r && preview.proof && <ProofPanel proof={preview.proof} />}
       {r && (
         <div className="save">
@@ -1183,7 +1189,12 @@ function SavedTab({ form }) {
             : (d.dataSource.matchesReceipt ? 'This is a recorded note from an earlier app version. It is not sealed, so it could have been changed after saving.' : 'This recorded note does NOT match the receipt\'s data fingerprint. Do not rely on it.')} {d.dataSource.note}</p>
         </div>
       )}
-      {d && <ReceiptBody r={d.receipt} stamp={`SAVED, VERSION ${d.receipt.version}`} />}
+      {d && (() => {
+        const integ = history?.integrity?.find((x) => x.version === d.receipt.version);
+        const pr = history?.proofs?.find((x) => x.version === d.receipt.version);
+        const ok = Boolean(integ?.ok && pr?.ok);
+        return <ReceiptBody r={d.receipt} stamp={`SAVED, VERSION ${d.receipt.version}`} series={d.proof?.inputs?.dataset?.rows ?? null} trust={ok ? { kind: 'ok', text: 'Evidence verified' } : { kind: 'bad', text: 'Check failed, do not rely on this' }} contractId={id} verified={ok} />;
+      })()}
       {d?.proof && <ProofPanel proof={d.proof} />}
     </section>
   );
@@ -1328,7 +1339,13 @@ function FullApp({ hostShowsTitle = false }) {
   return (
     <main>
       <header>
-        {!hostShowsTitle && <h1>Goal to Outcome Receipt</h1>}
+        <div className="brand">
+          <svg className="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#4c8dff" /><stop offset="1" stopColor="#7c5cff" /></linearGradient></defs><rect width="40" height="40" rx="11" fill="url(#bm)" /><path d="M9 27l7-8 5 5 10-12" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /><circle cx="31" cy="12" r="3" fill="#fff" /></svg>
+          <div>
+            {!hostShowsTitle ? <h1>Goal to Outcome Receipt</h1> : <div className="brand-name">Goal to Outcome Receipt</div>}
+            <p className="brand-tag">Did the linked work ship, and did the outcome move? Two separate verdicts, never a claim of cause.</p>
+          </div>
+        </div>
         <nav role="tablist">
           {TABS.map((t, i) => (
             <button key={t} role="tab" aria-selected={tab === i} className={tab === i ? 'active' : ''} onClick={() => setTab(i)}>{t}</button>
