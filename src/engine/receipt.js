@@ -54,6 +54,9 @@ function buildLimitations({ delivery, outcome, ruleLevel = 0 }) {
     if (periods > 0 && periods < 6) {
       out.push(`Small sample: the verdict rests on ${periods} observation period${periods === 1 ? '' : 's'} (${outcome.observation.points} reading${outcome.observation.points === 1 ? '' : 's'}).`);
     }
+    if (ruleLevel >= 4 && delivery.doneDatedFromStatusHistory > 0) {
+      out.push(`${delivery.doneDatedFromStatusHistory} done linked work item${delivery.doneDatedFromStatusHistory === 1 ? ' has' : 's have'} no resolution date in Jira. ${delivery.doneDatedFromStatusHistory === 1 ? 'Its' : 'Their'} completion date is the day ${delivery.doneDatedFromStatusHistory === 1 ? 'it' : 'they'} last moved into the current status, from Jira's status history.`);
+    }
     if (delivery.doneWithoutResolutionDate > 0) {
       out.push(`${delivery.doneWithoutResolutionDate} done linked work item${delivery.doneWithoutResolutionDate === 1 ? ' has' : 's have'} no resolution date in Jira, so completion by the assessment date cannot be established.`);
     }

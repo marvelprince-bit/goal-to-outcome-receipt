@@ -29,16 +29,19 @@ const day = (s) => (typeof s === 'string' ? s.slice(0, 10) : null);
  *                     either and the result says which one matched. No other label has more than one reading.
  *   as-of-2  level 2  v65: baseline coverage limit, undated completion disclosed, coverage by distinct period in the
  *                     limitations, and the date Jira was read recorded with the inputs.
- *   as-of-3  level 3  v66 on: undated completion counted only among counted issues (not excluded ones), and each
+ *   as-of-3  level 3  v66 to v68: undated completion counted only among counted issues (not excluded ones), and each
  *                     issue's resolution date included in the evidence fingerprint.
+ *   as-of-4  level 4  v69 on: a done issue with no resolution date may carry a completion date taken from Jira's status
+ *                     history (resolvedAtSource 'status-history'); the source is part of the evidence fingerprint and
+ *                     the number of issues dated this way is recorded.
  */
-export const RULES = Object.freeze({ 'as-of': 1, 'as-of-2': 2, 'as-of-3': 3 });
-export const CURRENT_RULE = 'as-of-3';
+export const RULES = Object.freeze({ 'as-of': 1, 'as-of-2': 2, 'as-of-3': 3, 'as-of-4': 4 });
+export const CURRENT_RULE = 'as-of-4';
 export const CURRENT_RULE_LEVEL = RULES[CURRENT_RULE];
 /** Kept for callers of v62 to v64. */
 export const DELIVERY_RULE_AS_OF = CURRENT_RULE;
 /** Every calculation a recorded label has been released with, oldest first. */
-export const RULE_READINGS = Object.freeze({ 'as-of': [1, 1.5], 'as-of-2': [2], 'as-of-3': [3] });
+export const RULE_READINGS = Object.freeze({ 'as-of': [1, 1.5], 'as-of-2': [2], 'as-of-3': [3], 'as-of-4': [4] });
 // No label: up to v60 (level 0), and v61, which applied the level 1 calculation for a few minutes before labels existed.
 export const readingsOf = (rule) => (rule === undefined || rule === null ? [0, 1] : RULE_READINGS[rule] ?? null);
 /** The level of a recorded rule: 0 when none was recorded, null when the rule is unknown to this engine. */
@@ -115,10 +118,13 @@ export function computeDelivery({ issues, contractDate, asOf, ruleLevel = 0, rea
   // swapping which issue is done, leaves every count the same but is different evidence, so it must change the receipt.
   const evidenceRows = (Array.isArray(issues) ? issues : [])
     // From rule 3 the resolution date is part of the evidence, so moving it is a change the fingerprint and monitor see.
-    .map((i) => (ruleLevel >= 3
+    .map((i) => (ruleLevel >= 4
+      ? [String(i.key ?? ''), i.statusCategory ?? null, i.resolution ?? null, day(i.createdAt), day(i.dueDate), day(i.resolvedAt), i.resolvedAtSource ?? null]
+      : ruleLevel >= 3
       ? [String(i.key ?? ''), i.statusCategory ?? null, i.resolution ?? null, day(i.createdAt), day(i.dueDate), day(i.resolvedAt)]
       : [String(i.key ?? ''), i.statusCategory ?? null, i.resolution ?? null, day(i.createdAt), day(i.dueDate)]))
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const doneDatedFromHistory = ruleLevel >= 4 ? counted.filter((i) => i.statusCategory === 'done' && i.resolvedAtSource === 'status-history').length : 0;
   const evidence = {
     issueKeys: evidenceRows.map((r) => r[0]),
     digest: createHash('sha256').update(JSON.stringify(evidenceRows)).digest('hex'),
@@ -137,6 +143,7 @@ export function computeDelivery({ issues, contractDate, asOf, ruleLevel = 0, rea
     ...(doneAfterAsOf > 0 ? { doneAfterAsOf } : {}),
     ...(createdAfterAsOf.length > 0 ? { createdAfterAsOf: createdAfterAsOf.length } : {}),
     ...(doneUndated > 0 ? { doneWithoutResolutionDate: doneUndated } : {}),
+    ...(doneDatedFromHistory > 0 ? { doneDatedFromStatusHistory: doneDatedFromHistory } : {}),
     steps: [
       {
         label: 'Delivery',
